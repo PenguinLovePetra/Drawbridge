@@ -1,9 +1,8 @@
 //! 日付の付いたメモを書いて、並べておくカード。
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
 };
 
 use super::components::layers::show_toast;
@@ -120,25 +119,21 @@ impl Render for Memos {
                 )
                 .child(div().pr_8().child(memo.text.clone()))
         }));
-        section(Icon::Note, "メモ", None::<Div>, &self.shadows, cx)
+        // 書き始めるまでは、保存するものがない。出しても下のメモが動かないように、見出しの横に置く。
+        let save = (!empty).then(|| {
+            Button::new("save-memo")
+                .icon(Icon::Save)
+                .label("記録")
+                .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+        });
+        section(Icon::Note, "メモ", save, &self.shadows, cx)
             .child(self.input.clone())
-            // 書き始めるまでは、保存するものがない。
-            .when(!empty, |this| {
-                this.child(
-                    h_flex().justify_end().child(
-                        Button::new("save-memo")
-                            .icon(Icon::Save)
-                            .label("記録")
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    ),
-                )
-            })
             // メモが増えても、隣のカードより長くはならず、中でスクロールする。
             .child(
                 scroll_area("logs", &self.scroll, memos)
                     .flex_1()
                     .flex_basis(px(0.))
-                    .min_h(px(180.)),
+                    .min_h(px(120.)),
             )
     }
 }

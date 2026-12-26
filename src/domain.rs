@@ -9,6 +9,7 @@ mod riot;
 mod settings;
 mod steam;
 mod time;
+mod watch_history;
 
 pub use activity::{Activity, LEVELS, day_of, first_of, play_level};
 pub use anime::{Anime, FoundAnime, Viewing, WatchStatus, viewing_seconds, visible_anime};
@@ -23,4 +24,7 @@ pub use steam::{Play, SteamChoice, SteamChoices, SteamGame, choices};
 pub use time::{
     duration_parts, format_date, format_date_time, format_duration, format_hours, now,
     parse_date_time,
+};
+pub use watch_history::{
+    MatchedAnime, Watched, WatchedWork, group_watched, match_work, split_title,
 };

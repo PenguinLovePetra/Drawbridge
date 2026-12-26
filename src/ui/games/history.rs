@@ -1,4 +1,5 @@
-//! プレイ履歴。1か月分のカレンダーと、選んだ日の記録。記録が増えても大きさは変わらない。
+//! プレイ履歴。1年分のタイルと、1か月分のカレンダーと、選んだ日の記録。
+//! 3つは同じ日を指す。記録が増えても、大きさは変わらない。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,14 +17,19 @@ use crate::ui::components::heatmap::{DayPicked, HeatMap, STRENGTH};
 use crate::ui::components::layers::show_toast;
 use crate::ui::components::{
     Button, ButtonKind, CardShadows, Days, Scroll, Severity, TestId as _, Toast, Turn,
-    delete_button, h_flex, hover_day, scroll_area, section, tooltip, v_flex,
+    delete_button, h_flex, hover_day, scroll_area, section, steady, tooltip, v_flex,
 };
 use crate::ui::icon::Icon;
 use crate::ui::theme::{TextRamp as _, theme};
 
 const ROW_HEIGHT: f32 = 36.;
-/// 1日にこれより多く遊んだ日だけ、中でスクロールする。
+/// 縦に積むときの、選んだ日の見出しと、見せる行の数。多く遊んだ日だけ、中でスクロールする。
+const HEADING: f32 = 36.;
 const VISIBLE_ROWS: f32 = 3.;
+/// カードの縁から中身まで。
+const CARD_PADDING: f32 = 21.;
+/// これより広ければ、カレンダーと選んだ日の記録を横に並べる。
+const SIDE_BY_SIDE: f32 = 600.;
 
 pub struct History {
     library: Entity<Library>,
@@ -40,6 +46,8 @@ pub struct History {
     turn: Turn,
     /// 1年分の、このゲームの記録。
     year: Entity<HeatMap>,
+    /// カードの幅。
+    width: f32,
     scroll: Scroll,
     shadows: CardShadows,
     _subscriptions: [Subscription; 2],
@@ -71,6 +79,7 @@ impl History {
             hovered: None,
             turn: Turn::new(today),
             year,
+            width: 0.,
             scroll: Scroll::default(),
             shadows,
             _subscriptions: subscriptions,
@@ -122,8 +131,9 @@ impl History {
         cx.notify();
     }
 
-    pub fn year(&self) -> &Entity<HeatMap> {
-        &self.year
+    /// カードに使える幅。中の並べ方と、タイルの大きさを決める。
+    pub fn fit(&mut self, width: f32) {
+        self.width = width;
     }
 
     fn show(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
@@ -243,10 +253,16 @@ impl History {
                     .text_color(theme(cx).text_secondary)
                     .child(start.with_timezone(&Local).format("%H:%M").to_string()),
             )
-            .child(div().flex_shrink_0().child(match recording {
-                true => "記録中".to_owned(),
-                false => format_duration(session.seconds),
-            }))
+            .child(
+                steady(
+                    match recording {
+                        true => "記録中".to_owned(),
+                        false => format_duration(session.seconds),
+                    },
+                    "23時間59分",
+                )
+                .text_right(),
+            )
             .child(
                 div()
                     .flex_1()
@@ -264,7 +280,7 @@ impl History {
             })
     }
 
-    fn render_selected(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn render_selected(&self, cx: &Context<Self>) -> Div {
         let active = self.library.read(cx).active_session(self.game_id);
         let mut sessions: Vec<&Session> = self
             .sessions
@@ -302,6 +318,7 @@ impl History {
         v_flex()
             .child(
                 h_flex()
+                    .h(px(HEADING))
                     .justify_between()
                     .child(
                         div()
@@ -310,12 +327,18 @@ impl History {
                     )
                     .child(add),
             )
-            .child(scroll_area("sessions", &self.scroll, rows).h(px(ROW_HEIGHT * VISIBLE_ROWS)))
+            .child(
+                scroll_area("sessions", &self.scroll, rows)
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_h_0(),
+            )
     }
 }
 
-impl Render for History {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl History {
+    /// 月の名前と、隣の月へ移るボタンと、その月の日付。
+    fn render_month(&self, cx: &Context<Self>) -> Div {
         let step = |id: &'static str, glyph: Icon, label: &'static str, forward: bool| {
             let day = self.neighbor(forward);
             Button::new(id)
@@ -330,20 +353,8 @@ impl Render for History {
                     }
                 }))
         };
-        let months = h_flex()
-            .child(step(
-                "history-back",
-                Icon::ChevronLeft,
-                "前に遊んだ月",
-                false,
-            ))
-            .child(div().w(px(92.)).text_center().child(self.turn.title()))
-            .child(step(
-                "history-next",
-                Icon::ChevronRight,
-                "次に遊んだ月",
-                true,
-            ));
+        let back = step("history-back", Icon::ChevronLeft, "前に遊んだ月", false);
+        let next = step("history-next", Icon::ChevronRight, "次に遊んだ月", true);
         let days = self.turn.days(
             Days {
                 selected: self.selected,
@@ -353,10 +364,49 @@ impl Render for History {
             |month, date| self.render_day(month, date, cx),
             cx,
         );
-        section(Icon::History, "プレイ履歴", Some(months), &self.shadows, cx)
+        v_flex()
+            .child(
+                h_flex()
+                    .child(back)
+                    .child(div().flex_1().body_strong().child(self.turn.title()))
+                    .child(next),
+            )
             .child(days)
+    }
+}
+
+impl Render for History {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let inner = self.width - CARD_PADDING * 2.;
+        self.year.update(cx, |year, _| year.fit(inner));
+        let (seconds, days) = self.year.read(cx).totals();
+        let total = h_flex()
+            .gap_4()
+            .text_color(theme(cx).text_secondary)
+            .child(format_duration(seconds))
+            .child(format!("{days}日"));
+        let month = self.render_month(cx);
+        let selected = self.render_selected(cx);
+        // 1年を見渡し、日を選ぶと、同じ日が月のカレンダーと記録に出る。
+        let detail = match inner >= SIDE_BY_SIDE {
+            true => div()
+                .flex()
+                .gap_8()
+                .child(
+                    month
+                        .flex_shrink_0()
+                        .w(px((inner * 0.42).clamp(300., 460.))),
+                )
+                .child(selected.flex_1().min_w_0()),
+            false => v_flex()
+                .gap_3()
+                .child(month)
+                .child(selected.h(px(HEADING + ROW_HEIGHT * VISIBLE_ROWS))),
+        };
+        section(Icon::History, "プレイ履歴", Some(total), &self.shadows, cx)
+            .child(self.year.clone())
             .child(div().h(px(1.)).bg(theme(cx).divider))
-            .child(self.render_selected(cx))
+            .child(detail)
     }
 }
 

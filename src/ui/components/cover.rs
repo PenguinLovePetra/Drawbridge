@@ -19,7 +19,8 @@ pub const TILE_PADDING: f32 = 12.;
 /// 一番上の行の位置。
 pub const LIST_TOP: f32 = PAGE_TOP + PAGE_GAP - TILE_PADDING;
 pub const TILE_GAP: f32 = 2.;
-const MIN_WIDTH: f32 = 180.;
+/// 広い画面では1枚も大きくして、小さなカバーで埋め尽くさない。
+const MIN_WIDTH: (f32, f32) = (180., 236.);
 const CAPTION_HEIGHT: f32 = 50.;
 
 /// カバー画像。親の大きさいっぱいに広がる。画像がなければ、`title` を代わりに見せる。
@@ -62,7 +63,8 @@ impl Tile {
 
     fn for_width(page_width: f32) -> Tile {
         let available = page_width - (PAGE_MARGIN - TILE_PADDING) * 2.;
-        let columns = (((available + TILE_GAP) / (MIN_WIDTH + TILE_GAP)) as usize).max(1);
+        let least = (page_width * 0.1).clamp(MIN_WIDTH.0, MIN_WIDTH.1);
+        let columns = (((available + TILE_GAP) / (least + TILE_GAP)) as usize).max(1);
         let width = (available + TILE_GAP) / columns as f32 - TILE_GAP;
         let width = width.floor().max(64.);
         Tile {

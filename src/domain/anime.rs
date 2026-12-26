@@ -77,6 +77,14 @@ impl Anime {
         }
     }
 
+    /// `count` が、これから取りうる一番長い形。
+    pub fn widest_count(&self) -> String {
+        match self.episodes {
+            Some(episodes) => format!("{episodes} / {episodes}話"),
+            None => "000話".to_owned(),
+        }
+    }
+
     /// 次に見る話数。最後まで見ていれば `None`。
     pub fn next_episode(&self) -> Option<u32> {
         let next = self.watched + 1;
@@ -123,7 +131,7 @@ pub fn viewing_seconds(minutes: Option<u32>) -> i64 {
     i64::from(minutes.unwrap_or(USUAL_MINUTES)) * 60
 }
 
-/// 条件に合うものを、最近見た順に並べる。見ていないものは、加えた順。
+/// 条件に合うものを、最近見た順に並べる。見た記録がないものは、加えたときを代わりにする。
 pub fn visible_anime(anime: &[Anime], status: Option<WatchStatus>, query: &str) -> Vec<usize> {
     let query = search_key(query);
     let mut found: Vec<usize> = (0..anime.len())
@@ -132,8 +140,7 @@ pub fn visible_anime(anime: &[Anime], status: Option<WatchStatus>, query: &str) 
         .collect();
     found.sort_by_key(|&ix| {
         let anime = &anime[ix];
-        let touched = anime.last_watched.unwrap_or(0).max(anime.added_at);
-        std::cmp::Reverse((touched, anime.id))
+        std::cmp::Reverse((anime.last_watched.unwrap_or(anime.added_at), anime.id))
     });
     found
 }

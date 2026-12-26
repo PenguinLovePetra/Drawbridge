@@ -1,11 +1,19 @@
 //! アニメの棚。
 
+use std::path::PathBuf;
+
 use anyhow::Result;
 use gpui::{App, Context, Task};
 
 use super::library::Library;
-use crate::data::{anilist, http, store};
-use crate::domain::{Activity, Anime, FoundAnime, Stars, Viewing, WatchStatus, now};
+use crate::data::{anilist, http, store, watch_history};
+use crate::domain::{
+    Activity, Anime, FoundAnime, MatchedAnime, Stars, Viewing, WatchStatus, WatchedWork,
+    match_work, now,
+};
+
+/// 視聴履歴の作品を、一度に探す数。
+pub const WORKS_AT_ONCE: usize = anilist::AT_ONCE;
 
 impl Library {
     pub fn anime(&self) -> &[Anime] {
@@ -45,6 +53,53 @@ impl Library {
             self.load_anime_cover(id, url, cx);
         }
         count
+    }
+
+    /// 配信サービスから書き出した視聴履歴のファイルを読む。
+    pub fn read_watch_history(&self, path: PathBuf, cx: &App) -> Task<Result<Vec<WatchedWork>>> {
+        cx.background_executor()
+            .spawn(async move { watch_history::read(&path) })
+    }
+
+    /// 履歴の作品をAniListで探す。一度に渡すのは `WORKS_AT_ONCE` まで。
+    pub fn match_works(
+        &self,
+        works: Vec<WatchedWork>,
+        cx: &App,
+    ) -> Task<Result<Vec<MatchedAnime>>> {
+        cx.background_executor().spawn(async move {
+            let names: Vec<&str> = works.iter().map(|work| &*work.name).collect();
+            let found = anilist::search_all(&names)?;
+            let matched = works.iter().zip(&found);
+            Ok(matched
+                .flat_map(|(work, found)| match_work(work, found))
+                .collect())
+        })
+    }
+
+    /// 選んだ視聴履歴を加える。加えた作品の数と、記録した話の数を返す。
+    pub fn import_viewings(
+        &mut self,
+        matched: &[&MatchedAnime],
+        cx: &mut Context<Self>,
+    ) -> (usize, usize) {
+        let found: Vec<FoundAnime> = matched.iter().map(|one| one.anime.clone()).collect();
+        let added = self.add_anime(&found, cx);
+        let episodes = self.edit(cx, |store| {
+            let mut episodes = 0;
+            for one in matched {
+                // 同じ作品が2つに分かれていることがあるので、そのつど読み直す。
+                let anime = store.anime()?;
+                let anime = anime
+                    .iter()
+                    .find(|anime| anime.anilist_id == one.anime.anilist_id);
+                if let Some(anime) = anime {
+                    episodes += store.import_viewings(anime, &one.viewings)?;
+                }
+            }
+            Ok(episodes)
+        });
+        (added, episodes.unwrap_or_default())
     }
 
     fn load_anime_cover(&self, id: i64, url: String, cx: &mut Context<Self>) {

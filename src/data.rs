@@ -8,3 +8,4 @@ pub mod riot;
 pub mod secret;
 pub mod steam;
 pub mod store;
+pub mod watch_history;

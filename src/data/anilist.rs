@@ -1,5 +1,9 @@
 //! AniListからアニメを探す。公開されている検索だけを使うので、アカウントも鍵もいらない。
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::time::Duration;
+
 use anyhow::{Result, bail};
 use serde::Deserialize;
 use serde_json::json;
@@ -8,47 +12,82 @@ use super::http;
 use crate::domain::FoundAnime;
 
 const API: &str = "https://graphql.anilist.co";
-const QUERY: &str = "
-query ($search: String) {
-  Page(perPage: 20) {
-    media(search: $search, type: ANIME, isAdult: false, sort: SEARCH_MATCH) {
-      id
-      title { native romaji }
-      format
-      episodes
-      duration
-      season
-      seasonYear
-      startDate { year }
-      coverImage { extraLarge medium }
-      studios(isMain: true) { nodes { name } }
-    }
-  }
+const FIELDS: &str = "
+fragment fields on Media {
+  id
+  title { native romaji }
+  format
+  episodes
+  duration
+  season
+  seasonYear
+  startDate { year }
+  coverImage { extraLarge medium }
+  studios(isMain: true) { nodes { name } }
 }";
+/// 1回の通信で探す名前の数。
+pub const AT_ONCE: usize = 10;
+/// 混んでいるときに、待つ回数と、いちばん長く待つ時間。
+const RETRIES: usize = 3;
+const LONGEST_WAIT: Duration = Duration::from_secs(65);
 
 pub fn page_url(id: u32) -> String {
     format!("https://anilist.co/anime/{id}")
 }
 
 pub fn search(text: &str) -> Result<Vec<FoundAnime>> {
-    let body = json!({ "query": QUERY, "variables": { "search": text } });
-    let reply = http::post_json(API, &body)?;
+    let reply = ask(&[text], 20)?;
+    match reply.status {
+        429 => bail!("AniListが混んでいます。1分ほど待ってから、もう一度探してください"),
+        _ => Ok(answers(reply)?.pop().unwrap_or_default()),
+    }
+}
+
+/// `AT_ONCE` までの名前を、まとめて探す。混んでいれば、待ってからやり直す。
+pub fn search_all(names: &[&str]) -> Result<Vec<Vec<FoundAnime>>> {
+    for _ in 0..RETRIES {
+        let reply = ask(names, 15)?;
+        if reply.status != 429 {
+            return answers(reply);
+        }
+        let wait = reply.retry_after.unwrap_or(LONGEST_WAIT);
+        std::thread::sleep(wait.min(LONGEST_WAIT));
+    }
+    bail!("AniListが混んでいます。しばらく待ってから、もう一度取り込んでください")
+}
+
+fn ask(names: &[&str], results: usize) -> Result<http::Reply> {
+    let mut query = String::new();
+    let mut variables = serde_json::Map::new();
+    let inputs: Vec<String> = (0..names.len())
+        .map(|ix| format!("$s{ix}: String"))
+        .collect();
+    writeln!(query, "query ({}) {{", inputs.join(", "))?;
+    for (ix, &name) in names.iter().enumerate() {
+        writeln!(
+            query,
+            "  a{ix}: Page(perPage: {results}) {{
+    media(search: $s{ix}, type: ANIME, isAdult: false, sort: SEARCH_MATCH) {{ ...fields }}
+  }}"
+        )?;
+        variables.insert(format!("s{ix}"), name.into());
+    }
+    query.push('}');
+    query.push_str(FIELDS);
+    http::post_json(API, &json!({ "query": query, "variables": variables }))
+}
+
+fn answers(reply: http::Reply) -> Result<Vec<Vec<FoundAnime>>> {
     match reply.status {
         200 => Ok(read(reply.json()?)),
-        429 => bail!("AniListが混んでいます。1分ほど待ってから、もう一度探してください"),
         status => bail!("AniListで探せませんでした（{status}）"),
     }
 }
 
+/// 「a0」「a1」…に、探した順の結果が入る。
 #[derive(Deserialize)]
 struct Found {
-    data: Data,
-}
-
-#[derive(Deserialize)]
-struct Data {
-    #[serde(rename = "Page")]
-    page: Page,
+    data: HashMap<String, Page>,
 }
 
 #[derive(Deserialize)]
@@ -99,9 +138,14 @@ struct Studio {
     name: String,
 }
 
-fn read(found: Found) -> Vec<FoundAnime> {
-    let media = found.data.page.media.into_iter();
-    media
+fn read(mut found: Found) -> Vec<Vec<FoundAnime>> {
+    let pages = (0..found.data.len()).map_while(|ix| found.data.remove(&format!("a{ix}")));
+    pages.map(read_page).collect()
+}
+
+fn read_page(page: Page) -> Vec<FoundAnime> {
+    page.media
+        .into_iter()
         .filter_map(|media| {
             let year = media.season_year;
             let year = year.or(media.start_date.and_then(|date| date.year));
@@ -142,7 +186,7 @@ mod tests {
 
     #[test]
     fn results_are_read_even_when_parts_are_missing() {
-        let found = json!({"data": {"Page": {"media": [
+        let found = json!({"data": {"a1": {"media": []}, "a0": {"media": [
             {
                 "id": 154587, "title": {"native": "葬送のフリーレン", "romaji": "Sousou no Frieren"},
                 "format": "TV", "episodes": 28, "duration": 24, "season": "FALL", "seasonYear": 2023,
@@ -163,7 +207,9 @@ mod tests {
                 "coverImage": {"extraLarge": null, "medium": null}, "studios": {"nodes": []},
             },
         ]}}});
-        let found = read(serde_json::from_value(found).unwrap());
+        let mut found = read(serde_json::from_value(found).unwrap());
+        assert!(found[1].is_empty());
+        let found = found.swap_remove(0);
         assert_eq!(found.len(), 2);
         assert_eq!(
             (&*found[0].title, &*found[0].season),

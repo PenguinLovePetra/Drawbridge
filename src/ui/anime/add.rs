@@ -22,7 +22,10 @@ use crate::ui::theme::{TextRamp as _, theme};
 
 /// 打つのを止めてから探すまで。1文字ごとに問い合わせない。
 const PAUSE: Duration = Duration::from_millis(450);
-const LIST_HEIGHT: f32 = 384.;
+/// 結果の高さ。ダイアログがウィンドウに収まるように、低いウィンドウでは縮める。
+const LIST_HEIGHT: (f32, f32) = (110., ROW_HEIGHT * 6.);
+/// ダイアログの、結果のほかの高さ。
+const OTHERS: f32 = 360.;
 const ROW_HEIGHT: f32 = 76.;
 const THUMBNAIL: (f32, f32) = (42., 60.);
 
@@ -215,6 +218,7 @@ impl AddAnime {
 
 impl Form for AddAnime {
     const WIDTH: f32 = 560.;
+    const SUBMIT_WIDTH: f32 = 164.;
 
     fn title(&self) -> SharedString {
         "アニメを追加".into()
@@ -253,7 +257,9 @@ impl Form for AddAnime {
 }
 
 impl Render for AddAnime {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let height = window.viewport_size().height.as_f32() - OTHERS;
+        let height = height.clamp(LIST_HEIGHT.0, LIST_HEIGHT.1);
         let message = match &self.state {
             State::Empty => Some("名前で探せます".into()),
             State::Searching => Some("探しています…".into()),
@@ -280,7 +286,7 @@ impl Render for AddAnime {
             .gap_3()
             .child(self.query.clone())
             // 結果の数で、ダイアログの大きさが変わらないようにする。
-            .child(div().h(px(LIST_HEIGHT)).child(results))
+            .child(div().h(px(height)).child(results))
             .child(
                 div()
                     .caption()

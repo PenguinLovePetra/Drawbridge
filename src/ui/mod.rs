@@ -1,6 +1,7 @@
 mod activity;
 mod anime;
 mod components;
+mod details;
 mod effects;
 mod games;
 mod icon;
@@ -33,6 +34,21 @@ pub fn init(settings: &Settings, cx: &mut App) {
 /// 狭いウィンドウでは、サイドバーをアイコンだけにする。
 fn compact(window: &Window) -> bool {
     window.viewport_size().width < px(1040.)
+}
+
+/// 中身がこれより広がると、目で追いにくい。余った分は左右の余白にする。
+const CONTENT_MAX: f32 = 2400.;
+
+/// カードを並べるページの、中身の幅。
+fn content_width(window: &Window) -> f32 {
+    let page = window.viewport_size().width.as_f32() - page_left(window);
+    (page - PAGE_MARGIN * 2.).min(CONTENT_MAX)
+}
+
+/// カードを並べるページの、左右の余白。
+fn page_margin(window: &Window) -> f32 {
+    let page = window.viewport_size().width.as_f32() - page_left(window);
+    ((page - content_width(window)) / 2.).floor()
 }
 
 /// ページの左端の位置。サイドバーの幅でもある。

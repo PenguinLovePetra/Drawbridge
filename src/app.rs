@@ -6,5 +6,6 @@ mod library;
 mod riot;
 mod tracker;
 
+pub use anime::WORKS_AT_ONCE;
 pub use check::{GameField, Rejected, RiotField, SessionField};
 pub use library::{Library, LibraryEvent};

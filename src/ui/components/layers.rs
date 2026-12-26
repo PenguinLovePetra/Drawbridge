@@ -293,6 +293,8 @@ impl Render for Layers {
 /// ダイアログの中身。
 pub trait Form: Render {
     const WIDTH: f32 = 480.;
+    /// 実行するボタンの、最小の幅。名前に数を入れるときに、桁でボタンが動かないようにする。
+    const SUBMIT_WIDTH: f32 = 0.;
 
     fn title(&self) -> SharedString;
     fn submit_label(&self) -> SharedString;
@@ -368,7 +370,8 @@ impl<F: Form> Render for Dialog<F> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let form = self.form.read(cx);
-        let max_height = window.viewport_size().height - px(TITLE_BAR_HEIGHT + 32.);
+        let viewport = window.viewport_size();
+        let max_height = viewport.height - px(TITLE_BAR_HEIGHT + 32.);
         let error = form.error().map(|error| {
             h_flex()
                 .gap_2()
@@ -387,7 +390,7 @@ impl<F: Form> Render for Dialog<F> {
             .on_action(|_: &Dismiss, window, cx| close_modal(window, cx))
             .on_action(cx.listener(|this, _: &Submit, window, cx| this.submit(window, cx)))
             .occlude()
-            .w(px(F::WIDTH))
+            .w(px(F::WIDTH).min(viewport.width - px(32.)))
             .max_h(max_height)
             .overflow_hidden()
             .child(
@@ -427,17 +430,20 @@ impl<F: Form> Render for Dialog<F> {
                             .on_click(|_, window, cx| close_modal(window, cx)),
                     )
                     .child(
-                        Button::new("ok")
-                            .kind(match form.destructive() {
-                                true => ButtonKind::Danger,
-                                false => ButtonKind::Accent,
-                            })
-                            .icon(form.submit_icon())
-                            .label(form.submit_label())
-                            .disabled(!form.can_submit())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.submit(window, cx);
-                            })),
+                        div().min_w(px(F::SUBMIT_WIDTH)).child(
+                            Button::new("ok")
+                                .fill()
+                                .kind(match form.destructive() {
+                                    true => ButtonKind::Danger,
+                                    false => ButtonKind::Accent,
+                                })
+                                .icon(form.submit_icon())
+                                .label(form.submit_label())
+                                .disabled(!form.can_submit())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit(window, cx);
+                                })),
+                        ),
                     ),
             )
     }

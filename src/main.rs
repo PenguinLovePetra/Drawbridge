@@ -68,7 +68,7 @@ fn window_options(cx: &App) -> WindowOptions {
                 .find(|display| display.bounds().contains(&origin))?;
             Some(display.id())
         }),
-        window_min_size: Some(size(px(820.), px(560.))),
+        window_min_size: Some(size(px(720.), px(480.))),
         titlebar: Some(TitlebarOptions {
             title: Some("Drawbridge".into()),
             appears_transparent: true,

@@ -9,7 +9,7 @@ use super::PAGE_MARGIN;
 use super::components::layers::open_menu;
 use super::components::{
     Anchor, Button, CardShadows, Mark, MenuItem, Scroll, Select, h_flex, heading_mark, page,
-    setting_row, v_flex,
+    setting_row, steady, v_flex,
 };
 use super::effects::set_motion;
 use super::games::open_riot_form;
@@ -172,19 +172,30 @@ impl SettingsPage {
     /// つないでいないときは入力へ、つないだ後は、取り込みや解除を選べるメニューへ。
     fn render_accounts(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let library = self.library.read(cx);
-        let label = match (library.riot_progress(), library.riot_id()) {
-            (Some((_, 0)), _) => "確認しています…".to_owned(),
-            (Some((done, total)), _) => format!("{done} / {total}件"),
-            (None, Some(id)) => id.to_owned(),
-            (None, None) => "つなぐ".to_owned(),
-        };
         let connected = library.riot_id().is_some();
+        let label = library.riot_id().unwrap_or("つなぐ").to_owned();
+        let progress = library.riot_progress();
+        let count = progress.filter(|&(_, total)| total > 0);
+        let count = count.map(|(done, total)| {
+            steady(
+                format!("{done} / {total}件"),
+                format!("{total} / {total}件"),
+            )
+            .caption()
+            .text_right()
+            .text_color(theme(cx).text_secondary)
+        });
         let anchor = Anchor::default();
         let marker = anchor.marker();
         let library = self.library.clone();
         let riot = Button::new("riot")
             .fill()
-            .icon(if connected { Icon::Person } else { Icon::Add })
+            .icon(match (progress, connected) {
+                (Some(_), _) => Icon::ArrowSync,
+                (None, true) => Icon::Person,
+                (None, false) => Icon::Add,
+            })
+            .spinning(progress.is_some())
             .label(label)
             .on_click(move |_, window, cx| {
                 if !connected {
@@ -215,10 +226,12 @@ impl SettingsPage {
             .w(px(CONTROL_WIDTH))
             .child(marker)
             .child(riot);
-        self.shadows
-            .card(cx)
-            .py_2()
-            .child(setting_row(Icon::Trophy, "Riot Games", control, cx))
+        self.shadows.card(cx).py_2().child(setting_row(
+            Icon::Trophy,
+            "Riot Games",
+            h_flex().gap_3().children(count).child(control),
+            cx,
+        ))
     }
 
     fn render_about(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -271,7 +284,7 @@ fn column() -> Div {
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = h_flex().w_full().justify_center().child(
             column().child(
                 h_flex()
@@ -290,6 +303,6 @@ impl Render for SettingsPage {
                 .child(self.render_accounts(cx))
                 .child(self.render_about(cx)),
         );
-        page("settings", &self.scroll, header, content, cx)
+        page("settings", &self.scroll, header, content, window, cx)
     }
 }

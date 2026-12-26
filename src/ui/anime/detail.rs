@@ -7,19 +7,20 @@ use gpui::{
 
 use super::{AnimePage, delete_item, set_status, status_mark, watch};
 use crate::app::Library;
-use crate::domain::{Anime, Subject, Viewing, WatchStatus, format_date_time};
-use crate::ui::PAGE_MARGIN;
+use crate::domain::{Anime, Subject, Viewing, WatchStatus, format_date};
 use crate::ui::components::layers::open_menu;
-use crate::ui::components::motion::{figure, rise};
+use crate::ui::components::motion::figure;
 use crate::ui::components::{
     Anchor, Button, ButtonKind, CardShadows, MenuItem, Rating, Scroll, Select, TestId as _, cover,
-    h_flex, page, scroll_area, section, v_flex,
+    h_flex, page, scroll_area, section, steady, v_flex,
 };
+use crate::ui::details::{DetailLayout, Parts};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::memos::Memos;
 use crate::ui::theme::{TextRamp as _, theme};
 
-const COVER_WIDTH: f32 = 236.;
+/// 見た1話分の幅。広ければ、何列にも並べる。
+const VIEWING_WIDTH: f32 = 190.;
 /// 見た話数の大きさ。ゲームのプレイ時間と揃える。
 const FIGURE: f32 = 44.;
 
@@ -128,18 +129,23 @@ impl AnimeDetail {
             )
     }
 
-    fn render_summary(&self, anime: &Anime, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_summary(
+        &self,
+        anime: &Anime,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let radius = theme(cx).radius.cover;
         let (id, next) = (anime.id, anime.next_episode());
         let picture = cover(anime.cover_path.as_deref(), Some(&anime.title), radius, cx);
         v_flex()
             .flex_shrink_0()
-            .w(px(COVER_WIDTH))
+            .w(px(width))
             .gap_4()
             .child(
                 div()
                     .w_full()
-                    .h(px(COVER_WIDTH * 1.5))
+                    .h(px((width * 1.5).floor()))
                     .rounded(px(radius))
                     .shadow(theme(cx).shadow(30.))
                     .child(picture),
@@ -175,27 +181,14 @@ impl AnimeDetail {
                 .child(icon(glyph, 16.).text_color(secondary))
                 .child(text.clone())
         });
-        let total = anime.episodes.map(|episodes| {
-            div()
-                .pb(px(8.))
-                .subtitle()
-                .text_color(secondary)
-                .child(format!("/ {episodes}話"))
-        });
-        let unit = if anime.episodes.is_some() { "" } else { "話" };
         v_flex()
             .px_1()
-            .child(
-                h_flex()
-                    .items_end()
-                    .child(figure(
-                        "episodes",
-                        [(i64::from(anime.watched), unit)],
-                        FIGURE,
-                        cx,
-                    ))
-                    .children(total),
-            )
+            .child(figure(
+                "episodes",
+                [(i64::from(anime.watched), "話")],
+                FIGURE,
+                cx,
+            ))
             .child(h_flex().gap_5().text_color(secondary).children(made))
     }
 
@@ -235,7 +228,7 @@ impl AnimeDetail {
         let count = h_flex()
             .gap_3()
             .child(self.step("episode-less", Icon::Subtract, watched.checked_sub(1), id))
-            .child(anime.count())
+            .child(steady(anime.count(), anime.widest_count()).text_center())
             .child(self.step("episode-more", Icon::Add, anime.next_episode(), id));
         self.shadows
             .card(cx)
@@ -267,65 +260,57 @@ impl AnimeDetail {
         let rows = self.viewings.iter().map(|viewing| {
             h_flex()
                 .h(px(36.))
-                .gap_3()
+                .flex_1()
+                .flex_basis(px(VIEWING_WIDTH))
+                .justify_between()
                 .child(format!("第{}話", viewing.episode))
-                .child(div().flex_1())
                 .child(
                     div()
                         .caption()
                         .text_color(secondary)
-                        .child(format_date_time(viewing.watched_at)),
+                        .child(format_date(viewing.watched_at)),
                 )
         });
-        let list = v_flex()
+        // 最後の行だけが、間延びしないようにする。
+        let blanks = (0..12).map(|_| div().flex_1().flex_basis(px(VIEWING_WIDTH)));
+        let list = h_flex()
             .test_id("viewings")
+            .flex_wrap()
+            .gap_x(px(40.))
             .pr_3()
-            .when(self.viewings.is_empty(), |this| {
-                this.child(div().text_color(secondary).child("記録なし"))
-            })
-            .children(rows);
+            .map(|this| match self.viewings.is_empty() {
+                true => this.child(div().text_color(secondary).child("記録なし")),
+                false => this.children(rows).children(blanks),
+            });
         section(Icon::History, "視聴履歴", None::<Div>, &self.shadows, cx).child(
             scroll_area("viewings", &self.viewings_scroll, list)
                 .flex_1()
                 .flex_basis(px(0.))
-                .min_h(px(280.)),
+                .min_h(px(36. * 6.)),
         )
     }
 }
 
 impl Render for AnimeDetail {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(anime) = self.library.read(cx).find_anime(self.id).cloned() else {
             return div().into_any_element();
         };
-        let content = div()
-            .flex()
-            .items_start()
-            .gap_6()
-            .px(px(PAGE_MARGIN))
-            .pb_8()
-            .child(self.render_summary(&anime, cx))
-            .child(rise(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_4()
-                    .child(self.shadows.layer())
-                    .child(self.render_count(&anime, cx))
-                    .child(self.render_state(&anime, cx))
-                    .child(
-                        // 幅が足りなければ縦に並ぶ。
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .child(self.memos.clone())
-                            .child(self.render_viewings(cx)),
-                    ),
-                "cards-in",
-                80,
-            ));
+        let layout = DetailLayout::fit(window);
+        let facts = v_flex()
+            .gap_4()
+            .child(self.render_count(&anime, cx))
+            .child(self.render_state(&anime, cx));
+        let parts = Parts {
+            summary: self
+                .render_summary(&anime, layout.cover, cx)
+                .into_any_element(),
+            facts: facts.into_any_element(),
+            memos: self.memos.clone().into_any_element(),
+            history: self.render_viewings(cx).into_any_element(),
+        };
+        let content = layout.arrange(parts, &self.shadows, window);
         let header = self.render_header(&anime, cx);
-        page("anime-detail", &self.scroll, header, content, cx).into_any_element()
+        page("anime-detail", &self.scroll, header, content, window, cx).into_any_element()
     }
 }

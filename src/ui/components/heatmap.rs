@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::motion::{ease_out, pop_spring};
-use super::{Anchor, TestId as _, h_flex, v_flex};
+use super::{Anchor, TestId as _, h_flex, steady, v_flex};
 use crate::domain::{LEVELS, format_duration, play_level};
 use crate::ui::theme::{TextRamp as _, theme};
 
@@ -22,7 +22,7 @@ use crate::ui::theme::{TextRamp as _, theme};
 pub const STRENGTH: [f32; LEVELS] = [0., 0.24, 0.45, 0.7, 1.];
 /// 狭いときは、これより小さくせずに、古い週から省く。
 const MIN_PITCH: f32 = 11.;
-const MAX_PITCH: f32 = 18.;
+const MAX_PITCH: f32 = 30.;
 /// 曜日を書く、左の幅。
 const LABELS: f32 = 26.;
 const MONTHS_HEIGHT: f32 = 20.;
@@ -107,9 +107,11 @@ fn week_of(date: NaiveDate) -> NaiveDate {
 }
 
 /// タイルの並び。
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Layout {
     pitch: f32,
+    /// 列ごとの左端。
+    lefts: Vec<f32>,
     /// 左端の列の日曜日。
     first: NaiveDate,
     weeks: u32,
@@ -122,11 +124,34 @@ impl Layout {
         // 半端な大きさにすると、タイルの縁がにじむ。
         let pitch = (room / needed as f32).clamp(MIN_PITCH, MAX_PITCH).floor();
         let weeks = needed.min((room / pitch) as u32).max(1);
+        let first = week_of(end) - Days::new(u64::from(weeks - 1) * 7);
+        // タイルの大きさを揃えて余った幅は、月の境目に分けて、右端まで届かせる。
+        let turns = |column: u32| {
+            let day = first + Days::new(u64::from(column) * 7);
+            column > 0 && day.day() <= 7
+        };
+        let borders = (0..weeks).filter(|&column| turns(column)).count().max(1);
+        let spare = room - pitch * weeks as f32;
+        let gap = (spare / borders as f32).floor().clamp(0., pitch * 0.5);
+        let mut left = LABELS;
+        let lefts = (0..weeks)
+            .map(|column| {
+                left += if turns(column) { gap } else { 0. };
+                left += pitch;
+                left - pitch
+            })
+            .collect();
         Layout {
             pitch,
-            first: week_of(end) - Days::new(u64::from(weeks - 1) * 7),
+            lefts,
+            first,
             weeks,
         }
+    }
+
+    /// 右端の列の、右の端。
+    fn right(&self) -> f32 {
+        self.lefts.last().map_or(LABELS, |left| left + self.pitch)
     }
 
     fn height(&self) -> f32 {
@@ -139,9 +164,12 @@ impl Layout {
 
     /// 左上から見た位置にある日。
     fn date_at(&self, x: f32, y: f32) -> Option<NaiveDate> {
-        let (column, row) = ((x - LABELS) / self.pitch, (y - MONTHS_HEIGHT) / self.pitch);
-        let inside = (0. ..self.weeks as f32).contains(&column) && (0. ..7.).contains(&row);
-        inside.then(|| self.date(column as u32, row as u32))
+        let row = (y - MONTHS_HEIGHT) / self.pitch;
+        let mut lefts = self.lefts.iter();
+        let column = lefts.position(|left| (*left..left + self.pitch).contains(&x))?;
+        (0. ..7.)
+            .contains(&row)
+            .then(|| self.date(column as u32, row as u32))
     }
 
     /// 月の名前と、それを書く列。
@@ -248,23 +276,25 @@ impl HeatMap {
     }
 
     /// 左にマウスの下の日の記録、右に色の見方。
-    fn render_caption(&self, layout: Layout, cx: &App) -> impl IntoElement + use<> {
+    fn render_caption(&self, layout: &Layout, cx: &App) -> impl IntoElement + use<> {
         let day = self.hovered.map(|day| {
             let text = match self.days.get(&day) {
                 Some(&seconds) if seconds > 0 => format_duration(seconds),
                 _ => "記録なし".to_owned(),
             };
             h_flex()
-                .gap_3()
-                .child(day.format("%Y年%-m月%-d日").to_string())
-                .child(text)
+                .child(steady(
+                    day.format("%Y年%-m月%-d日").to_string(),
+                    "2000年12月31日",
+                ))
+                .child(div().pl_3().child(text))
         });
         let theme = theme(cx);
         let radius = px((theme.radius.small * 0.5).min(3.));
         let steps = HeatMap::colors(cx).map(|color| div().size(px(11.)).rounded(radius).bg(color));
         // 色の見方を、タイルの右端にそろえる。
         h_flex()
-            .w(px(LABELS + layout.weeks as f32 * layout.pitch))
+            .w(px(layout.right()))
             .pl(px(LABELS))
             .caption()
             .text_color(theme.text_secondary)
@@ -329,7 +359,7 @@ impl HeatMap {
                         }
                         let level = play_level(days.get(&day).copied().unwrap_or_default());
                         let corner = point(
-                            px(LABELS + column as f32 * layout.pitch),
+                            px(layout.lefts[column as usize]),
                             px(MONTHS_HEIGHT + row as f32 * layout.pitch),
                         );
                         let tile = Bounds::new(area.origin + corner, size(px(side), px(side)));
@@ -381,7 +411,7 @@ impl Render for HeatMap {
         let months = layout
             .months()
             .into_iter()
-            .map(|(column, name)| label(name).left(px(LABELS + column as f32 * layout.pitch)));
+            .map(|(column, name)| label(name).left(px(layout.lefts[column as usize])));
         let weekdays = [(1, "月"), (3, "水"), (5, "金")].map(|(row, name)| {
             let top = MONTHS_HEIGHT + row as f32 * layout.pitch + (layout.pitch - 16.) / 2.;
             label(name.to_owned()).top(px(top))
@@ -426,9 +456,9 @@ impl Render for HeatMap {
                     .child(self.area.marker())
                     .children(months)
                     .children(weekdays)
-                    .child(self.render_tiles(layout, cx)),
+                    .child(self.render_tiles(layout.clone(), cx)),
             )
-            .child(self.render_caption(layout, cx))
+            .child(self.render_caption(&layout, cx))
     }
 }
 
@@ -452,7 +482,7 @@ mod tests {
                 let from_first = (day - layout.first).num_days() as f32;
                 let (column, row) = ((from_first / 7.).floor(), from_first % 7.);
                 let found = layout.date_at(
-                    LABELS + (column + 0.5) * layout.pitch,
+                    layout.lefts[column as usize] + 0.5 * layout.pitch,
                     MONTHS_HEIGHT + (row + 0.5) * layout.pitch,
                 );
                 assert_eq!(found, Some(day));
@@ -481,6 +511,16 @@ mod tests {
         assert_eq!(swell.tiles.keys().collect::<Vec<_>>(), [&second]);
         assert!(!swell.advance(&[], spring, after(12010), true));
         assert!(swell.tiles.is_empty());
+    }
+
+    #[test]
+    fn tiles_reach_the_right_edge() {
+        for width in (620..1600).step_by(7) {
+            let layout = Layout::new(width as f32, (date(2025, 12, 28), date(2026, 12, 27)));
+            assert_eq!(layout.weeks, 53, "{width}");
+            let rest = width as f32 - layout.right();
+            assert!((0. ..12.).contains(&rest), "{width}: {rest}");
+        }
     }
 
     #[test]

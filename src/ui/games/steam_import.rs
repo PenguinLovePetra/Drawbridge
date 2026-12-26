@@ -277,6 +277,7 @@ fn message(text: SharedString, cx: &App) -> gpui::Div {
 
 impl Form for SteamImport {
     const WIDTH: f32 = 560.;
+    const SUBMIT_WIDTH: f32 = 164.;
 
     fn title(&self) -> SharedString {
         "Steamのゲームを追加".into()

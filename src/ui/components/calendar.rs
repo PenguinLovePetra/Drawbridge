@@ -10,7 +10,7 @@ use gpui::{
 
 use super::layers::{Dismiss, close_flyout, open_flyout};
 use super::motion::{Glider, pop, turning};
-use super::{Anchor, Button, ButtonKind, TestId as _, ValueHandler, h_flex, v_flex};
+use super::{Anchor, Button, ButtonKind, TestId as _, ValueHandler, h_flex, steady, v_flex};
 use crate::domain::first_of;
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
@@ -201,7 +201,11 @@ impl Turn {
 
     pub fn title(&self) -> Div {
         self.turn("title", |month| {
-            div().child(month.format("%Y年%-m月").to_string())
+            // 月の桁が変わっても、年と「月」は動かない。
+            h_flex()
+                .justify_center()
+                .child(month.format("%Y年").to_string())
+                .child(steady(month.format("%-m月").to_string(), "12月").text_right())
         })
         .h(px(20.))
     }
@@ -347,8 +351,8 @@ impl Render for Calendar {
             .child(
                 h_flex()
                     .pb_2()
-                    .child(div().flex_1().pl_2().body_strong().child(self.turn.title()))
                     .child(step("previous-month", Icon::ChevronLeft, "前の月", false))
+                    .child(div().flex_1().body_strong().child(self.turn.title()))
                     .child(step("next-month", Icon::ChevronRight, "次の月", true)),
             )
             .child(self.turn.days(days, day, cx))

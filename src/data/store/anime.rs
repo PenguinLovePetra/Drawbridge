@@ -65,6 +65,35 @@ impl Store {
         Ok(())
     }
 
+    /// 配信サービスの視聴履歴を加える。同じ話の記録があれば、早いほうを残す。
+    /// 増えた話の数を返す。
+    pub fn import_viewings(&self, anime: &Anime, viewings: &[Viewing]) -> Result<usize> {
+        let transaction = self.conn.unchecked_transaction()?;
+        let count = || -> Result<i64> {
+            let mut count = transaction
+                .prepare_cached("SELECT COUNT(*) FROM anime_views WHERE anime_id = ?1")?;
+            Ok(count.query_row([anime.id], |row| row.get(0))?)
+        };
+        let before = count()?;
+        for viewing in viewings {
+            transaction.execute(
+                "INSERT INTO anime_views (anime_id, episode, watched_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT DO UPDATE SET watched_at = MIN(watched_at, excluded.watched_at)",
+                params![anime.id, viewing.episode, viewing.watched_at],
+            )?;
+        }
+        let last = viewings.iter().map(|viewing| viewing.episode).max();
+        if let Some(last) = last.filter(|&last| last > anime.watched) {
+            transaction.execute(
+                "UPDATE anime SET watched = ?2, status = ?3 WHERE id = ?1",
+                params![anime.id, last, anime.status_after(last).key()],
+            )?;
+        }
+        let added = count()? - before;
+        transaction.commit()?;
+        Ok(usize::try_from(added)?)
+    }
+
     pub fn set_watch_status(&self, id: i64, status: WatchStatus) -> Result<()> {
         self.conn.execute(
             "UPDATE anime SET status = ?2 WHERE id = ?1",
@@ -167,6 +196,31 @@ mod tests {
             season: "2026年秋".into(),
             studio: String::new(),
         }
+    }
+
+    #[test]
+    fn imported_viewings_keep_the_earlier_date() {
+        let store = TestStore::new();
+        store.add_anime(&found(1, Some(3))).unwrap();
+        let get = || store.anime().unwrap().remove(0);
+        store.set_watched(&get(), 1, 500).unwrap();
+        let viewing = |episode, watched_at| Viewing {
+            episode,
+            watched_at,
+        };
+        let history = [viewing(1, 100), viewing(2, 200)];
+        assert_eq!(store.import_viewings(&get(), &history).unwrap(), 1);
+        assert_eq!((get().watched, get().status), (2, WatchStatus::Watching));
+        // もう一度取り込んでも、新しい日付のものが混ざっても、変わらない。
+        let again = [viewing(1, 900), viewing(2, 200)];
+        assert_eq!(store.import_viewings(&get(), &again).unwrap(), 0);
+        let id = get().id;
+        assert_eq!(
+            store.viewings(id).unwrap(),
+            [viewing(2, 200), viewing(1, 100)]
+        );
+        store.import_viewings(&get(), &[viewing(3, 300)]).unwrap();
+        assert_eq!(get().status, WatchStatus::Finished);
     }
 
     #[test]

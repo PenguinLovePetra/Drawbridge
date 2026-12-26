@@ -71,8 +71,19 @@ impl Ui {
         self.bounds(id).is_some()
     }
 
+    /// 画面の下に隠れているものは、スクロールして出してから押す。
     pub fn click(&mut self, id: &str) {
-        let bounds = self.bounds(id).unwrap_or_else(|| panic!("{id} がない"));
+        let mut bounds = self.bounds(id).unwrap_or_else(|| panic!("{id} がない"));
+        let window = self.cx.update(|window, _| window.viewport_size());
+        let below = bounds.bottom() + px(16.) - window.height;
+        if below > px(0.) {
+            self.cx.simulate_event(ScrollEvent {
+                position: point(window.width - px(40.), window.height / 2.),
+                delta: ScrollDelta::Pixels(point(px(0.), -below)),
+                ..Default::default()
+            });
+            bounds = self.bounds(id).unwrap();
+        }
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
         self.cx.run_until_parked();

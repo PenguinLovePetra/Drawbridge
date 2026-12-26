@@ -13,12 +13,14 @@ use super::{GamesPage, cover, sort_icon, status_glyph};
 use crate::domain::{Game, SortKey, Stars, format_date, format_duration};
 use crate::ui::components::{TestId as _, h_flex, stars};
 use crate::ui::icon::{Icon, icon};
-use crate::ui::page_left;
 use crate::ui::theme::{TextRamp as _, theme};
+use crate::ui::{PAGE_MARGIN, page_left};
 
 pub(super) const ROW_HEIGHT: f32 = 62.;
 /// カードの縁から、行に付く色までの余白。
 const INSET: f32 = 8.;
+/// カバーとタイトルに、少なくとも残す幅。
+const MIN_TITLE: f32 = 260.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Column {
@@ -33,17 +35,47 @@ enum Column {
 impl Column {
     /// 狭いときは、詳細で確かめられる項目から省く。
     fn visible(window: &Window) -> Vec<Column> {
-        let mut columns = vec![
+        let page = window.viewport_size().width.as_f32() - page_left(window);
+        Column::fitting(page - (PAGE_MARGIN + INSET + 4.) * 2.)
+    }
+
+    fn fitting(width: f32) -> Vec<Column> {
+        const ALL: [Column; 6] = [
             Column::Title,
             Column::Status,
             Column::Achievements,
             Column::PlayTime,
             Column::LastPlayed,
+            Column::Rating,
         ];
-        if window.viewport_size().width.as_f32() - page_left(window) >= 960. {
-            columns.push(Column::Rating);
+        /// 先に省く順。
+        const SPARE: [Column; 4] = [
+            Column::Rating,
+            Column::Achievements,
+            Column::LastPlayed,
+            Column::Status,
+        ];
+        let mut columns = ALL.to_vec();
+        let used = |columns: &[Column]| columns.iter().map(|column| column.width()).sum::<f32>();
+        for spare in SPARE {
+            if width - used(&columns) >= MIN_TITLE {
+                break;
+            }
+            columns.retain(|&column| column != spare);
         }
         columns
+    }
+
+    /// タイトルのほかの列の幅。中の文字がいちばん長いときに合わせる。
+    fn width(self) -> f32 {
+        match self {
+            Column::Title => 0.,
+            Column::Status => 132.,
+            Column::Achievements => 104.,
+            Column::PlayTime => 120.,
+            Column::LastPlayed => 148.,
+            Column::Rating => 108.,
+        }
     }
 
     fn label(self) -> &'static str {
@@ -82,11 +114,7 @@ impl Column {
         let cell = h_flex().px_2();
         match self {
             Column::Title => cell.flex_1().min_w_0(),
-            Column::Status => cell.flex_shrink_0().w(px(132.)),
-            Column::Achievements => cell.flex_shrink_0().w(px(104.)),
-            Column::PlayTime => cell.flex_shrink_0().w(px(120.)),
-            Column::LastPlayed => cell.flex_shrink_0().w(px(148.)),
-            Column::Rating => cell.flex_shrink_0().w(px(108.)),
+            _ => cell.flex_shrink_0().w(px(self.width())),
         }
     }
 }
@@ -255,5 +283,21 @@ impl GamesPage {
             .px(px(INSET))
             .py(px(1.))
             .child(self.draggable(row, game, Shape::Row, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_always_has_room() {
+        for width in 570..2400 {
+            let columns = Column::fitting(width as f32);
+            let used: f32 = columns.iter().map(|column| column.width()).sum();
+            assert!(width as f32 - used >= MIN_TITLE, "{width}");
+            assert!(columns.contains(&Column::PlayTime));
+        }
+        assert_eq!(Column::fitting(900.).len(), 6);
     }
 }

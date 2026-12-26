@@ -139,6 +139,17 @@ fn mark(mark: Mark, cx: &App) -> AnyElement {
     }
 }
 
+/// 幅を `widest` に合わせた文字。文字数が変わっても、隣のものが動かない。
+pub fn steady(text: impl Into<SharedString>, widest: impl Into<SharedString>) -> Div {
+    div()
+        .relative()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        // 幅を決めるためだけの文字。
+        .child(div().opacity(0.).child(widest.into()))
+        .child(div().absolute().inset_0().child(text.into()))
+}
+
 /// 見出しの付いたカード。並べると、同じ幅に広がる。
 pub fn section(
     glyph: Icon,

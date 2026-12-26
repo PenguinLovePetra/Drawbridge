@@ -114,8 +114,9 @@ impl Palette {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
+        let viewport = window.viewport_size();
         let highlight = Anchor::default();
         let target = (!self.items.is_empty()).then(|| highlight.clone());
         let rows = self.items.iter().enumerate().map(|(ix, item)| {
@@ -171,7 +172,7 @@ impl Render for Palette {
             .occlude()
             // 背景を押して閉じる処理まで届かないようにする。
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .w(px(560.))
+            .w(px(560.).min(viewport.width - px(32.)))
             .child(div().p_3().child(self.input.clone()))
             .child(
                 div()
@@ -180,7 +181,7 @@ impl Render for Palette {
                         v_flex()
                             .id("palette-items")
                             .role(Role::ListBox)
-                            .max_h(px(ROW * VISIBLE_ROWS))
+                            .max_h(px(ROW * VISIBLE_ROWS).min(viewport.height - px(120.)))
                             .overflow_y_scroll()
                             .track_scroll(self.scroll.handle())
                             .relative()

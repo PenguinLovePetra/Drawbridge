@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -22,11 +22,15 @@ use crate::ui::components::{
 };
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
-use crate::ui::{PAGE_MARGIN, page_left};
+use crate::ui::{content_width, page_margin};
 
 const ROW_HEIGHT: f32 = 58.;
-/// 1日にこれより多くのゲームを遊んだ日だけ、中でスクロールする。
+/// 選んだ日に、少なくともこれだけは見せる。ウィンドウが高ければ、その分だけ伸びる。
 const VISIBLE_ROWS: f32 = 4.;
+/// これより広ければ、選んだ日の記録を右に並べる。
+const SIDE_BY_SIDE: f32 = 1500.;
+const DAY_WIDTH: f32 = 440.;
+const GAP: f32 = 16.;
 const PADDING: f32 = 20.;
 
 /// 項目を開く処理。idと、カバーのあった場所を受け取る。
@@ -153,7 +157,7 @@ impl ActivityView {
             )
     }
 
-    fn render_year(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_year(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let (seconds, days) = self.map.read(cx).totals();
         // 今年は、記録がなくても選べる。
         let mut years: Vec<Option<i32>> = self.activity.years().into_iter().map(Some).collect();
@@ -184,9 +188,8 @@ impl ActivityView {
                 .map(|_| Mark::Icon(Icon::Calendar, theme(cx).text_secondary)),
         )
         .width(140.);
-        let width = window.viewport_size().width.as_f32() - page_left(window);
-        let width = width - PAGE_MARGIN * 2. - PADDING * 2. - 2.;
-        self.map.update(cx, |map, _| map.fit(width));
+        self.map
+            .update(cx, |map, _| map.fit(width - PADDING * 2. - 2.));
         let secondary = theme(cx).text_secondary;
         let total = |glyph: Icon, id: &'static str, parts: Vec<(i64, &'static str)>| {
             h_flex()
@@ -203,7 +206,11 @@ impl ActivityView {
             .child(
                 h_flex()
                     .gap_8()
-                    .child(total(Icon::Clock, "year-time", duration_parts(seconds)))
+                    .child(
+                        // 年を変えて桁が増えても、隣の日数が動かないようにする。
+                        total(Icon::Clock, "year-time", duration_parts(seconds))
+                            .when(width >= 640., |this| this.min_w(px(232.))),
+                    )
                     .child(total(
                         Icon::Calendar,
                         "year-days",
@@ -268,7 +275,7 @@ impl ActivityView {
             .into_any_element()
     }
 
-    fn render_day(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_day(&self, cx: &mut Context<Self>) -> Div {
         let library = self.library.read(cx);
         let played = self.activity.games_on(self.selected);
         let rows: Vec<AnyElement> = played
@@ -295,6 +302,8 @@ impl ActivityView {
         self.shadows
             .card(cx)
             .p(px(PADDING))
+            .flex()
+            .flex_col()
             .child(
                 h_flex()
                     .gap_2()
@@ -306,7 +315,9 @@ impl ActivityView {
             )
             .child(
                 scroll_area("played-games", &self.games_scroll, rows)
-                    .h(px(ROW_HEIGHT * VISIBLE_ROWS)),
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_h(px(ROW_HEIGHT * VISIBLE_ROWS)),
             )
     }
 }
@@ -317,15 +328,38 @@ fn day_title(day: NaiveDate) -> String {
 
 impl Render for ActivityView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = v_flex()
+        let width = content_width(window);
+        let beside = width >= SIDE_BY_SIDE;
+        let content = div()
+            .flex()
             .relative()
-            .gap_4()
-            .px(px(PAGE_MARGIN))
+            .gap(px(GAP))
+            .px(px(page_margin(window)))
             .pb_8()
-            .child(self.shadows.layer())
-            .child(self.render_year(window, cx))
-            .child(self.render_day(cx));
+            .child(self.shadows.layer());
+        let content = match beside {
+            true => {
+                let year = self.render_year(width - DAY_WIDTH - GAP, cx);
+                let day = self.render_day(cx).flex_shrink_0().w(px(DAY_WIDTH));
+                content.child(year.flex_1().min_w_0()).child(day)
+            }
+            false => {
+                let year = self.render_year(width, cx);
+                content
+                    .flex_col()
+                    .flex_1()
+                    .child(year)
+                    .child(self.render_day(cx).flex_1())
+            }
+        };
         let header = self.render_header(cx);
-        page("activity-page", &self.scroll, header, content, cx as &App)
+        page(
+            "activity-page",
+            &self.scroll,
+            header,
+            content,
+            window,
+            cx as &App,
+        )
     }
 }

@@ -372,6 +372,15 @@ fn palette_items(
         "",
         Rc::new(move |window, cx| anime::open_add_anime(add.clone(), window, cx)),
     );
+    let import = library.clone();
+    command(
+        Icon::ArrowDownload,
+        "視聴履歴を取り込む",
+        "",
+        Rc::new(move |window, cx| {
+            anime::open_history_import(import.clone(), None, window, cx);
+        }),
+    );
     let records = view.clone();
     command(
         Icon::Histogram,

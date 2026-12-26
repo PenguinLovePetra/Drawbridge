@@ -2,15 +2,17 @@
 
 mod add;
 mod detail;
+mod history_import;
 
 pub use add::open_add_anime;
+pub use history_import::open_history_import;
 
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Entity, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Entity, ExternalPaths,
+    Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     NavigationDirection, ParentElement as _, Pixels, Point, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Svg, UniformListScrollHandle,
     Window, div, point, prelude::FluentBuilder as _, px, size, uniform_list,
@@ -169,6 +171,14 @@ impl AnimePage {
         self.peek.render(summary, window, cx)
     }
 
+    fn open_more_menu(&self, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let import = MenuItem::new("視聴履歴を取り込む")
+            .icon(Icon::ArrowDownload)
+            .on_click(move |window, cx| open_history_import(library.clone(), None, window, cx));
+        open_menu(anchor, vec![import], window, cx);
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let open = move |anchor: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
@@ -176,6 +186,7 @@ impl AnimePage {
         };
         let title = self.status.map_or("すべてのアニメ", WatchStatus::label);
         let glyph = self.status.map(|status| status_glyph(status, 22., cx));
+        let more = Anchor::default();
         let tools = surface(theme(cx).card, theme(cx).radius.control + 4., 16., cx)
             .flex()
             .items_center()
@@ -197,6 +208,17 @@ impl AnimePage {
                     .icon(Icon::Histogram)
                     .tooltip("視聴記録")
                     .on_click(cx.listener(|this, _, _, cx| this.open_activity(cx))),
+            )
+            .child(
+                div().relative().child(more.marker()).child(
+                    Button::new("anime-menu")
+                        .kind(ButtonKind::Subtle)
+                        .icon(Icon::More)
+                        .tooltip("その他")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_more_menu(more.bounds(), window, cx);
+                        })),
+                ),
             );
         h_flex()
             .w_full()
@@ -401,8 +423,20 @@ impl Render for AnimePage {
             .relative()
             .size_full()
             .child(self.render_list(window, cx))
-            .child(page_header(self.render_header(cx), Some(&self.scroll), cx));
-        base.child(list.with_animation("list-in", entrance(260), |this, t| this.opacity(t)))
+            .child(page_header(
+                self.render_header(cx),
+                Some(&self.scroll),
+                PAGE_MARGIN,
+                cx,
+            ));
+        let hover = theme(cx).control;
+        let library = self.library.clone();
+        base.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(hover))
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                let path = paths.paths().first().cloned();
+                open_history_import(library.clone(), path, window, cx);
+            })
+            .child(list.with_animation("list-in", entrance(260), |this, t| this.opacity(t)))
             .children(self.render_peek(window, cx))
     }
 }

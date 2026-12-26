@@ -588,7 +588,7 @@ impl GamesPage {
             .flex_shrink_0()
             .p(px(4.))
             .gap(px(2.))
-            .child(sort.kind(ButtonKind::Subtle))
+            .child(sort.kind(ButtonKind::Subtle).width(176.))
             .child(
                 Button::new("activity")
                     .kind(ButtonKind::Subtle)
@@ -790,7 +790,7 @@ impl Render for GamesPage {
             .relative()
             .size_full()
             .child(self.render_list(window, cx))
-            .child(page_header(header, under, cx));
+            .child(page_header(header, under, PAGE_MARGIN, cx));
         // 詳細から戻ったときにも、ふわりと現れる。
         base.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(hover))
             .on_drop(cx.listener(Self::on_drop))

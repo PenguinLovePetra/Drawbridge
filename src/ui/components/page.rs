@@ -7,10 +7,10 @@ use gpui::{
 };
 
 use super::scroll::{Scroll, scrollbar};
-use super::{Anchor, TestId as _, h_flex, heading_mark};
+use super::{Anchor, TestId as _, h_flex, heading_mark, v_flex};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
-use crate::ui::{PAGE_MARGIN, TITLE_BAR_HEIGHT};
+use crate::ui::{TITLE_BAR_HEIGHT, page_margin};
 
 const HEADER_HEIGHT: f32 = 52.;
 /// 見出しの下端。
@@ -22,7 +22,12 @@ const FADE: f32 = 32.;
 
 /// `scroll` があれば、見出しの後ろをページの色で覆う。境目を作らずに溶かすので、
 /// カバーやカードの影が、見出しの端で切れて線に見えることがない。
-pub fn page_header(content: impl IntoElement, scroll: Option<&Scroll>, cx: &App) -> Div {
+pub fn page_header(
+    content: impl IntoElement,
+    scroll: Option<&Scroll>,
+    margin: f32,
+    cx: &App,
+) -> Div {
     let page = theme(cx).page;
     let scroll = scroll.cloned();
     let veil = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
@@ -62,7 +67,7 @@ pub fn page_header(content: impl IntoElement, scroll: Option<&Scroll>, cx: &App)
                 .left_0()
                 .right_0()
                 .h(px(HEADER_HEIGHT))
-                .px(px(PAGE_MARGIN))
+                .px(px(margin))
                 .child(content),
         )
 }
@@ -110,6 +115,7 @@ pub fn page(
     scroll: &Scroll,
     header: impl IntoElement,
     content: impl IntoElement,
+    window: &Window,
     cx: &App,
 ) -> Div {
     div()
@@ -122,9 +128,12 @@ pub fn page(
                 .overflow_y_scroll()
                 .track_scroll(scroll.handle())
                 .pt(px(PAGE_TOP + PAGE_GAP))
-                .child(content)
+                .child(
+                    // 中身が短くても、カードを画面の下まで伸ばせるようにする。
+                    v_flex().min_h_full().child(content),
+                )
                 .child(scroll.driver()),
         )
-        .child(page_header(header, Some(scroll), cx))
+        .child(page_header(header, Some(scroll), page_margin(window), cx))
         .child(scrollbar(id, scroll).below(PAGE_TOP))
 }

@@ -14,21 +14,21 @@ use super::{
     status_mark,
 };
 use crate::app::Library;
-use crate::domain::{Game, Status, Subject, duration_parts, format_date, format_duration};
+use crate::domain::{Game, Status, Subject, duration_parts, format_date};
 use crate::ui::components::layers::{open_menu, show_toast};
-use crate::ui::components::motion::{entrance, figure, rise};
+use crate::ui::components::motion::{entrance, figure};
 use crate::ui::components::{
     Anchor, Button, ButtonKind, CONTROL_HEIGHT, CardShadows, MenuItem, PAGE_GAP, PAGE_TOP, Rating,
-    Scroll, Select, Severity, Toast, h_flex, page, section, v_flex,
+    Scroll, Select, Severity, Toast, h_flex, page, v_flex,
 };
+use crate::ui::details::{DetailLayout, Parts};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::memos::Memos;
 use crate::ui::theme::{TextRamp as _, theme};
-use crate::ui::{PAGE_MARGIN, page_left};
+use crate::ui::{page_left, page_margin};
 
 /// 総プレイ時間の大きさ。このページで一番目立たせる。
 const FIGURE: f32 = 44.;
-const COVER_WIDTH: f32 = 236.;
 
 pub struct DetailView {
     library: Entity<Library>,
@@ -169,6 +169,7 @@ impl DetailView {
     fn render_summary(
         &self,
         game: &Game,
+        width: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -184,11 +185,14 @@ impl DetailView {
             .rounded(px(radius))
             .shadow(theme(cx).shadow(30.))
             .child(cover(game, radius, true, cx));
-        let size = size(px(COVER_WIDTH), px(COVER_WIDTH * 1.5));
+        let size = size(px(width), px((width * 1.5).floor()));
         let picture = match self.from {
             None => picture.size_full().into_any_element(),
             Some(from) => {
-                let landing = point(px(page_left(window) + PAGE_MARGIN), px(PAGE_TOP + PAGE_GAP));
+                let landing = point(
+                    px(page_left(window) + page_margin(window)),
+                    px(PAGE_TOP + PAGE_GAP),
+                );
                 let away = from.origin - landing;
                 let flight = picture.absolute().with_animation(
                     "flight",
@@ -309,23 +313,6 @@ impl DetailView {
             .child(row(Icon::Star, "評価", rating.into_any_element()))
             .children(achievements.map(|found| row(Icon::Certificate, "実績", found)))
     }
-
-    /// 1年分の記録。押した日が、上のカレンダーに出る。
-    fn render_year(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        const PADDING: f32 = 21.;
-        let page = window.viewport_size().width.as_f32() - page_left(window);
-        let width = page - PAGE_MARGIN * 2. - COVER_WIDTH - 24. - PADDING * 2.;
-        let year = self.history.read(cx).year().clone();
-        year.update(cx, |year, _| year.fit(width));
-        let (seconds, days) = year.read(cx).totals();
-        let total = h_flex()
-            .gap_3()
-            .text_color(theme(cx).text_secondary)
-            .child(format_duration(seconds))
-            .child(format!("{days}日"));
-        let section = section(Icon::Histogram, "直近1年", Some(total), &self.shadows, cx);
-        div().flex().child(section.child(year))
-    }
 }
 
 impl Render for DetailView {
@@ -334,34 +321,22 @@ impl Render for DetailView {
             return div().into_any_element();
         };
         let hover = theme(cx).control;
-        let content = div()
-            .flex()
-            .items_start()
-            .gap_6()
-            .px(px(PAGE_MARGIN))
-            .pb_8()
-            .child(self.render_summary(&game, window, cx))
-            .child(rise(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_4()
-                    .child(self.shadows.layer())
-                    .child(self.render_time(&game, cx))
-                    .child(self.render_state(&game, cx))
-                    .child(
-                        // 幅が足りなければ縦に並ぶ。
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .child(self.memos.clone())
-                            .child(self.history.clone()),
-                    )
-                    .child(self.render_year(window, cx)),
-                "cards-in",
-                80,
-            ));
+        let layout = DetailLayout::fit(window);
+        self.history
+            .update(cx, |history, _| history.fit(layout.history));
+        let facts = v_flex()
+            .gap_4()
+            .child(self.render_time(&game, cx))
+            .child(self.render_state(&game, cx));
+        let parts = Parts {
+            summary: self
+                .render_summary(&game, layout.cover, window, cx)
+                .into_any_element(),
+            facts: facts.into_any_element(),
+            memos: self.memos.clone().into_any_element(),
+            history: self.history.clone().into_any_element(),
+        };
+        let content = layout.arrange(parts, &self.shadows, window);
         v_flex()
             .id("detail-page")
             .size_full()
@@ -372,6 +347,7 @@ impl Render for DetailView {
                 &self.scroll,
                 self.render_header(&game, cx),
                 content,
+                window,
                 cx,
             ))
             .into_any_element()
