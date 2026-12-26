@@ -1,0 +1,38 @@
+# 様式の定義ファイル。1つのファイルが「〜風のUI」1つにあたり、形・面・動きを決める。色は持たない。
+#
+# 新しい様式を加えるには、このファイルを写して書き換え、src/ui/theme/definition.rs の STYLE_FILES に足す。
+# 色を増やすなら colors.toml に足す。どちらも、設定のドロップダウンにそのまま並ぶ。
+# 書き間違いや足りない項目は、`cargo test` で見つかる。
+
+key = "soft"                # 公開後は変えない
+name = "デフォルト"
+
+[font]
+# 先に書いたものから、PCに入っている最初のフォントを使う。
+body = ["Noto Sans JP", "Yu Gothic UI"]
+# 見出しと大きな数字。ここにない文字は、本文のフォントで補う。
+display = ["Noto Sans JP", "Yu Gothic UI"]
+
+[radius]
+small = 7                   # チェックの四角など
+control = 10                # ボタン、入力欄、一覧の行
+card = 18
+flyout = 16                 # メニュー
+dialog = 22
+cover = 14                  # ゲームのカバー
+pill = 999                  # 検索欄、棒、点。大きな数なら半円になる
+
+[surface]
+shadow = 1.0                # 影の濃さ。0で影なし
+corners = "plain"           # カードの角の飾り。plain / brackets
+backdrop = "plain"          # ページの地の模様。plain / grid
+heading_mark = false        # ページの見出しの前に、印を置く
+
+[indicator]                 # サイドバーで、選ばれている項目を示す縦の線
+width = 4
+length = 0.52               # 項目の高さに対する割合
+rounded = true
+
+[motion]
+speed = 1.0                 # 大きいほど素早い
+bounce = 1.0                # 大きいほど弾む

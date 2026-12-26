@@ -1,0 +1,330 @@
+//! いま使っている見た目。様式と配色の定義ファイル (`assets/themes`) を組み合わせて作る。
+//! 部品は、角の丸みや影や色を自分では決めず、ここにある値を使う。
+
+mod definition;
+
+pub use definition::{
+    Backdrop, Corners, Palette, Radius, SYSTEM, Style, automatic, palettes, styles,
+};
+
+use gpui::{
+    App, BoxShadow, Font, FontFallbacks, FontWeight, Global, Hsla, Rgba, Styled, Window,
+    WindowAppearance, black, font, px, rgb, rgba, white,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+
+/// ウィンドウ操作ボタンの記号用。Windows 10には後者だけがある。
+pub const SYMBOL_FONT: &str = "Segoe Fluent Icons";
+pub const SYMBOL_FONT_FALLBACK: &str = "Segoe MDL2 Assets";
+
+#[derive(Clone)]
+pub struct Theme {
+    /// 設定で選んでいる色。配色の `key` か、「Windowsに合わせる」の値。
+    pub color: &'static str,
+    pub dark: bool,
+    pub style: &'static Style,
+    /// よく使うので、`style` から写しておく。
+    pub radius: Radius,
+    pub font: Font,
+    /// 見出しと大きな数字。
+    pub display: Font,
+
+    pub page: Hsla,
+    /// ページの地の模様。
+    pub pattern: Hsla,
+    pub card: Hsla,
+    pub stroke: Hsla,
+    pub flyout: Hsla,
+    pub smoke: Hsla,
+    pub tooltip: Hsla,
+
+    pub text: Hsla,
+    pub text_secondary: Hsla,
+    pub text_disabled: Hsla,
+
+    /// カードの上に置く、ボタンや入力欄の面。
+    pub control: Hsla,
+    pub control_hover: Hsla,
+    pub control_pressed: Hsla,
+    /// 選択肢の溝と、その中を滑るつまみ。
+    pub track: Hsla,
+    pub thumb: Hsla,
+    /// スライダーの溝や、チェックのない四角の枠。
+    pub groove: Hsla,
+    pub divider: Hsla,
+
+    pub accent: Hsla,
+    pub accent_hover: Hsla,
+    pub accent_text: Hsla,
+    /// アクセントカラーの上に置く文字と記号。
+    pub accent_ink: Hsla,
+    /// 選ばれている項目の下に敷く、淡いアクセントカラー。
+    pub accent_soft: Hsla,
+    /// 選択を示す線や、進捗の棒。
+    pub mark: Hsla,
+    pub selection: Hsla,
+    pub success: Hsla,
+    pub critical: Hsla,
+    pub critical_fill: Hsla,
+    pub star: Hsla,
+}
+
+impl Global for Theme {}
+
+pub fn theme(cx: &App) -> &Theme {
+    cx.global::<Theme>()
+}
+
+impl Theme {
+    /// `installed` は、PCに入っているフォントの名前。
+    pub fn new(
+        style: &'static Style,
+        color_key: &'static str,
+        palette: &Palette,
+        installed: &[String],
+    ) -> Theme {
+        let dark = palette.dark;
+        let color = |hex: u32| Hsla::from(rgba(hex));
+        let pick = |light: u32, night: u32| color(if dark { night } else { light });
+        let given = |given: Option<Rgba>, or: Hsla| given.map_or(or, Hsla::from);
+        let accent = Hsla::from(palette.accent);
+        // 面の色は、1つの色を薄く重ねて作る。HDRで明るい側がつぶれても差が残る濃さにしている。
+        let ink = given(palette.ink, pick(0x1f2a44ff, 0xffffffff));
+        let tint = |light: f32, night: f32| ink.opacity(if dark { night } else { light });
+        Theme {
+            color: color_key,
+            dark,
+            style,
+            radius: style.radius,
+            font: pick_font(&style.font.body, installed),
+            display: pick_font(&style.font.display, installed),
+            page: palette.page.into(),
+            pattern: tint(0.055, 0.05),
+            card: palette.card.into(),
+            // 明るいテーマでは影だけで輪郭が分かる。
+            stroke: given(palette.stroke, pick(0x00000000, 0xffffff14)),
+            flyout: given(palette.flyout, pick(0xffffffff, 0x272c35ff)),
+            smoke: pick(0x14181f5c, 0x000000a6),
+            tooltip: given(palette.tooltip, pick(0x15181dff, 0x3a404dff)),
+            text: palette.text.into(),
+            text_secondary: palette.text_secondary.into(),
+            text_disabled: pick(0x9aa0abff, 0x646c79ff),
+            control: tint(0.1, 0.09),
+            control_hover: tint(0.17, 0.16),
+            control_pressed: tint(0.23, 0.22),
+            track: tint(0.1, 0.07),
+            thumb: pick(0xffffffff, 0x3b424fff),
+            groove: tint(0.2, 0.19),
+            divider: tint(0.1, 0.08),
+            accent,
+            accent_hover: palette.accent_hover.into(),
+            accent_text: palette.accent_text.into(),
+            accent_ink: given(palette.accent_ink, white()),
+            accent_soft: given(
+                palette.accent_soft,
+                accent.opacity(if dark { 0.24 } else { 0.14 }),
+            ),
+            mark: given(palette.mark, accent),
+            selection: accent.opacity(if dark { 0.5 } else { 0.3 }),
+            success: given(palette.success, pick(0x076b41ff, 0x3fcf8eff)),
+            critical: given(palette.critical, pick(0xb8222dff, 0xff8088ff)),
+            critical_fill: color(0xd4353cff),
+            star: given(palette.star, pick(0xf59a0bff, 0xffb937ff)),
+        }
+    }
+
+    pub fn shade(&self) -> Shade {
+        Shade {
+            dark: self.dark,
+            strength: self.style.surface.shadow,
+        }
+    }
+
+    pub fn shadow(&self, elevation: f32) -> Vec<BoxShadow> {
+        self.shade().at(elevation)
+    }
+
+    /// 操作の対象を示す枠。内向きの影なので、配置はずれない。
+    pub fn focus_ring(&self) -> Vec<BoxShadow> {
+        ring(self.accent_text)
+    }
+}
+
+/// 入っている最初のフォント。残りは、そのフォントにない文字を補うのに使う。
+fn pick_font(names: &[String], installed: &[String]) -> Font {
+    let mut names = names
+        .iter()
+        .filter(|name| installed.contains(name))
+        .cloned();
+    let first = names.next().unwrap_or_else(|| "Yu Gothic UI".to_owned());
+    Font {
+        fallbacks: Some(FontFallbacks::from_fonts(names.collect())),
+        ..font(first)
+    }
+}
+
+/// 影の濃さ。動きの途中のように、テーマに触れない場所へ持っていける。
+#[derive(Clone, Copy)]
+pub struct Shade {
+    pub dark: bool,
+    pub strength: f32,
+}
+
+impl Shade {
+    /// 浮いている面の影。縁に落ちる影、近くの影、広がる影を重ねる。数字が大きいほど高い。
+    pub fn at(self, elevation: f32) -> Vec<BoxShadow> {
+        let (ink, layers) = match self.dark {
+            true => (black(), [0.4, 0.34, 0.5]),
+            // 真っ黒ではなく紺にすると、地のグレーが汚れて見えない。
+            false => (Hsla::from(rgb(0x101a33)), [0.14, 0.12, 0.2]),
+        };
+        let [edge, near, far] = layers.map(|opacity| ink.opacity(opacity * self.strength));
+        vec![
+            BoxShadow::new(px(0.), px(1.), edge).blur_radius(px(2.5)),
+            BoxShadow::new(px(0.), px(elevation * 0.25), near).blur_radius(px(elevation * 0.7)),
+            BoxShadow::new(px(0.), px(elevation * 0.8), far)
+                .blur_radius(px(elevation * 2.))
+                .spread_radius(px(elevation * -0.2)),
+        ]
+    }
+}
+
+pub fn ring(color: Hsla) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(0.), color)
+            .spread_radius(px(2.))
+            .inset(),
+    ]
+}
+
+/// Windowsの設定を読み直してテーマを作る。`style` と `color` は、保存してある値。
+pub fn set_theme(style: &str, color: &str, cx: &mut App) {
+    let dark = matches!(
+        cx.window_appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    let (color, palette) = definition::palette(color, dark);
+    let installed = cx.text_system().all_font_names();
+    let style = definition::style(style);
+    cx.set_global(Theme::new(style, color, palette, &installed));
+    cx.refresh_windows();
+}
+
+/// ウィンドウの枠をテーマに合わせる。
+pub fn apply_to_window(window: &Window, cx: &App) {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        let dark = i32::from(theme(cx).dark);
+        // SAFETY: 生きているウィンドウのハンドルと、呼び出しの間有効な4バイトの値を渡している。
+        // 失敗しても枠の色が変わらないだけなので、結果は見ない。
+        unsafe {
+            DwmSetWindowAttribute(
+                handle.hwnd.get() as _,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const dark).cast(),
+                size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
+/// 文字の大きさの段階。
+pub trait TextRamp: Styled + Sized {
+    fn caption(self) -> Self {
+        self.text_size(px(12.)).line_height(px(16.))
+    }
+
+    fn body(self) -> Self {
+        self.text_size(px(14.)).line_height(px(20.))
+    }
+
+    fn body_strong(self) -> Self {
+        self.body().font_weight(FontWeight::BOLD)
+    }
+
+    fn subtitle(self) -> Self {
+        self.text_size(px(18.))
+            .line_height(px(26.))
+            .font_weight(FontWeight::BOLD)
+    }
+
+    fn title(self) -> Self {
+        self.text_size(px(22.))
+            .line_height(px(30.))
+            .font_weight(FontWeight::BOLD)
+    }
+}
+
+impl<T: Styled> TextRamp for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAGのコントラスト比。
+    fn contrast(front: Hsla, back: Hsla) -> f32 {
+        let luminance = |color: Hsla| {
+            let color = color.to_rgb();
+            let linear = |value: f32| match value {
+                value if value <= 0.04045 => value / 12.92,
+                value => ((value + 0.055) / 1.055).powf(2.4),
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (a, b) = (luminance(back.blend(front)), luminance(back));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_is_readable_in_every_theme() {
+        for style in styles() {
+            for palette in palettes() {
+                check_palette(style, palette);
+            }
+        }
+    }
+
+    fn check_palette(style: &'static Style, palette: &Palette) {
+        let theme = Theme::new(style, SYSTEM, palette, &[]);
+        let check = |what: &str, front: Hsla, back: Hsla, least: f32| {
+            let ratio = contrast(front, back);
+            let name = &palette.name;
+            assert!(ratio >= least, "{name}の{what}: {ratio:.2} < {least}");
+        };
+        let track = theme.page.blend(theme.track);
+        check("溝の上の文字", theme.text, track, 4.5);
+        check("溝の上の補足", theme.text_secondary, track, 4.5);
+        let soft = theme.card.blend(theme.accent_soft);
+        check("選んだ項目", theme.accent_text, soft, 4.5);
+        for (place, back) in [
+            ("ページ", theme.page),
+            ("カード", theme.card),
+            ("メニュー", theme.flyout),
+        ] {
+            for (kind, front) in [
+                ("文字", theme.text),
+                ("補足", theme.text_secondary),
+                ("アクセント", theme.accent_text),
+                ("警告", theme.critical),
+                ("成功", theme.success),
+            ] {
+                check(&format!("{place}の{kind}"), front, back, 4.5);
+            }
+        }
+        check("選択の線", theme.mark, theme.card, 3.);
+        check("削除ボタン", white(), theme.critical_fill, 4.5);
+        check("ヒント", white(), theme.tooltip, 4.5);
+        // Airbnbのピンクは明るいので、上に載せるのは太い文字と記号だけにしている。
+        check("アクセントの上", theme.accent_ink, theme.accent, 3.);
+        check("アクセントの上", theme.accent_ink, theme.accent_hover, 3.);
+        // HDRのモニターでは、およそ #EB より明るい色がどれも同じ白になる。
+        if !palette.dark {
+            assert!(theme.page.l < 0.92, "{}の地が明るすぎる", palette.name);
+        }
+        let hover = contrast(theme.card.blend(theme.control), theme.card);
+        assert!(hover > 1.15, "{}のホバーが見えない: {hover}", palette.name);
+    }
+}

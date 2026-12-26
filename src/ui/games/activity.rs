@@ -1,0 +1,313 @@
+//! すべてのゲームの、日ごとの記録。1年を見渡して、選んだ日に遊んだゲームを見せる。
+
+use std::collections::BTreeMap;
+
+use chrono::{Datelike as _, Local, NaiveDate};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use super::heatmap::{DayPicked, HeatMap, last_year};
+use super::{GamesPage, cover};
+use crate::app::Library;
+use crate::domain::{Activity, Game, duration_parts, format_duration};
+use crate::ui::components::motion::figure;
+use crate::ui::components::{
+    Anchor, Button, ButtonKind, CardShadows, Mark, Scroll, Select, TestId as _, h_flex, page,
+    scroll_area, v_flex,
+};
+use crate::ui::icon::{Icon, icon};
+use crate::ui::theme::{TextRamp as _, theme};
+use crate::ui::{PAGE_MARGIN, page_left};
+
+const ROW_HEIGHT: f32 = 58.;
+/// 1日にこれより多くのゲームを遊んだ日だけ、中でスクロールする。
+const VISIBLE_ROWS: f32 = 4.;
+const PADDING: f32 = 20.;
+
+pub struct ActivityView {
+    library: Entity<Library>,
+    page: WeakEntity<GamesPage>,
+    activity: Activity,
+    /// 日ごとに遊んだ秒数。
+    days: BTreeMap<NaiveDate, i64>,
+    /// 見ている年。`None` なら、今日までの1年。
+    year: Option<i32>,
+    map: Entity<HeatMap>,
+    selected: NaiveDate,
+    scroll: Scroll,
+    games_scroll: Scroll,
+    shadows: CardShadows,
+    _subscriptions: [Subscription; 2],
+}
+
+fn range_of(year: Option<i32>) -> (NaiveDate, NaiveDate) {
+    let whole = year.and_then(|year| {
+        Some((
+            NaiveDate::from_ymd_opt(year, 1, 1)?,
+            NaiveDate::from_ymd_opt(year, 12, 31)?,
+        ))
+    });
+    whole.unwrap_or_else(last_year)
+}
+
+impl ActivityView {
+    pub fn new(
+        library: Entity<Library>,
+        page: WeakEntity<GamesPage>,
+        cx: &mut Context<Self>,
+    ) -> ActivityView {
+        let map = cx.new(|cx| HeatMap::new("year", cx));
+        let subscriptions = [
+            cx.observe(&library, |this, _, cx| this.reload(cx)),
+            cx.subscribe(&map, |this, _, &DayPicked(day), cx| {
+                this.selected = day;
+                this.games_scroll.jump_to(0.);
+                cx.notify();
+            }),
+        ];
+        let mut view = ActivityView {
+            library,
+            page,
+            activity: Activity::default(),
+            days: BTreeMap::new(),
+            year: None,
+            map,
+            selected: Local::now().date_naive(),
+            scroll: Scroll::default(),
+            games_scroll: Scroll::default(),
+            shadows: CardShadows::default(),
+            _subscriptions: subscriptions,
+        };
+        view.reload(cx);
+        view.select_last_played(cx);
+        view
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let activity = self.library.update(cx, |library, cx| library.activity(cx));
+        if let Some(activity) = activity {
+            self.days = activity.seconds_by_day();
+            self.activity = activity;
+            let days = self.days.clone();
+            self.map.update(cx, |map, cx| map.set_days(days, cx));
+        }
+        cx.notify();
+    }
+
+    /// 見ている範囲で、最後に遊んだ日。
+    fn select_last_played(&mut self, cx: &mut Context<Self>) {
+        let (start, end) = range_of(self.year);
+        let last = self.days.range(start..=end).next_back();
+        self.selected = last.map_or(end, |(&day, _)| day);
+        let selected = self.selected;
+        self.map
+            .update(cx, |map, cx| map.select(Some(selected), cx));
+        self.games_scroll.jump_to(0.);
+    }
+
+    fn show_year(&mut self, year: Option<i32>, cx: &mut Context<Self>) {
+        self.year = year;
+        self.map
+            .update(cx, |map, cx| map.set_range(range_of(year), cx));
+        self.select_last_played(cx);
+        cx.notify();
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let page = self.page.clone();
+        h_flex()
+            .w_full()
+            .gap(px(10.))
+            .child(
+                Button::new("back")
+                    .kind(ButtonKind::Raised)
+                    .icon(Icon::ArrowLeft)
+                    .tooltip("戻る (Alt+←)")
+                    .on_click(move |_, window, cx| {
+                        page.update(cx, |page, cx| page.go_back(window, cx)).ok();
+                    }),
+            )
+            .child(
+                div()
+                    .font(theme(cx).display.clone())
+                    .title()
+                    .pl_1()
+                    .child("プレイ記録"),
+            )
+    }
+
+    fn render_year(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (seconds, days) = self.map.read(cx).totals();
+        // 今年は、記録がなくても選べる。
+        let mut years: Vec<Option<i32>> = self.activity.years().into_iter().map(Some).collect();
+        let this_year = Some(Local::now().year());
+        if years.first() != Some(&this_year) {
+            years.insert(0, this_year);
+        }
+        years.insert(0, None);
+        let view = cx.entity();
+        let select = Select::new(
+            "activity-year",
+            years.iter().map(|year| match year {
+                Some(year) => SharedString::from(format!("{year}年")),
+                None => "直近1年".into(),
+            }),
+            years
+                .iter()
+                .position(|&year| year == self.year)
+                .unwrap_or_default(),
+            {
+                let years = years.clone();
+                move |ix, _, cx| view.update(cx, |this, cx| this.show_year(years[ix], cx))
+            },
+        )
+        .marks(
+            years
+                .iter()
+                .map(|_| Mark::Icon(Icon::Calendar, theme(cx).text_secondary)),
+        )
+        .width(140.);
+        let width = window.viewport_size().width.as_f32() - page_left(window);
+        let width = width - PAGE_MARGIN * 2. - PADDING * 2. - 2.;
+        self.map.update(cx, |map, _| map.fit(width));
+        let secondary = theme(cx).text_secondary;
+        let total = |glyph: Icon, id: &'static str, parts: Vec<(i64, &'static str)>| {
+            h_flex()
+                .gap_3()
+                .child(icon(glyph, 22.).text_color(secondary))
+                .child(figure(id, parts, 30., cx))
+        };
+        self.shadows
+            .card(cx)
+            .p(px(PADDING))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                h_flex()
+                    .gap_8()
+                    .child(total(Icon::Clock, "year-time", duration_parts(seconds)))
+                    .child(total(
+                        Icon::Calendar,
+                        "year-days",
+                        vec![(days as i64, "日")],
+                    ))
+                    .child(div().flex_1())
+                    .child(select),
+            )
+            .child(self.map.clone())
+    }
+
+    fn render_game(&self, game: &Game, seconds: i64, cx: &Context<Self>) -> AnyElement {
+        let id = game.id;
+        let theme = theme(cx);
+        let (hover, pressed, ring) = (theme.control, theme.control_hover, theme.focus_ring());
+        let place = Anchor::default();
+        let source = place.clone();
+        h_flex()
+            .id(("played", id as u64))
+            .test_id(format!("played-{id}"))
+            .role(Role::Button)
+            .aria_label(game.title.clone())
+            .tab_index(0)
+            .cursor_pointer()
+            .h(px(ROW_HEIGHT))
+            .px_2()
+            .gap_3()
+            .rounded(px(theme.radius.control))
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(pressed))
+            .focus_visible(move |style| style.shadow(ring))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let from = Some(source.bounds());
+                this.page
+                    .update(cx, |page, cx| page.open_detail(id, from, window, cx))
+                    .ok();
+            }))
+            .child(
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .w(px(32.))
+                    .h(px(48.))
+                    .child(place.marker())
+                    .child(cover(game, theme.radius.small.min(6.), false, cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(game.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(theme.text_secondary)
+                    .child(format_duration(seconds)),
+            )
+            .into_any_element()
+    }
+
+    fn render_day(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let library = self.library.read(cx);
+        let played = self.activity.games_on(self.selected);
+        let rows: Vec<AnyElement> = played
+            .into_iter()
+            .filter_map(|(id, seconds)| Some(self.render_game(library.game(id)?, seconds, cx)))
+            .collect();
+        let empty = rows.is_empty();
+        let secondary = theme(cx).text_secondary;
+        let rows = v_flex()
+            .pr_3()
+            .when(empty, |this| {
+                this.child(
+                    h_flex()
+                        .h(px(ROW_HEIGHT))
+                        .px_2()
+                        .text_color(secondary)
+                        .child("記録なし"),
+                )
+            })
+            .children(rows);
+        self.shadows
+            .card(cx)
+            .p(px(PADDING))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .pb_2()
+                    .px_2()
+                    .body_strong()
+                    .child(icon(Icon::Games, 18.).text_color(secondary))
+                    .child(day_title(self.selected)),
+            )
+            .child(
+                scroll_area("played-games", &self.games_scroll, rows)
+                    .h(px(ROW_HEIGHT * VISIBLE_ROWS)),
+            )
+    }
+}
+
+fn day_title(day: NaiveDate) -> String {
+    day.format("%Y年%-m月%-d日").to_string()
+}
+
+impl Render for ActivityView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = v_flex()
+            .relative()
+            .gap_4()
+            .px(px(PAGE_MARGIN))
+            .pb_8()
+            .child(self.shadows.layer())
+            .child(self.render_year(window, cx))
+            .child(self.render_day(cx));
+        let header = self.render_header(cx);
+        page("activity-page", &self.scroll, header, content, cx as &App)
+    }
+}

@@ -1,0 +1,32 @@
+# 計器盤のような、近未来風の様式。項目の説明は soft.toml にある。
+
+key = "signal"
+name = "近未来"
+
+[font]
+body = ["Noto Sans JP", "Yu Gothic UI"]
+display = ["Bahnschrift", "Noto Sans JP", "Yu Gothic UI"]
+
+[radius]
+small = 0
+control = 2
+card = 2
+flyout = 2
+dialog = 2
+cover = 2
+pill = 0
+
+[surface]
+shadow = 0.7
+corners = "brackets"
+backdrop = "grid"
+heading_mark = true
+
+[indicator]
+width = 3
+length = 1.0
+rounded = false
+
+[motion]
+speed = 1.35
+bounce = 0.7

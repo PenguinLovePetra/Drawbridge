@@ -1,0 +1,35 @@
+[package]
+name = "drawbridge"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.101"
+description = "PCゲームのライブラリ管理・プレイ記録アプリ"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+anyhow = "1"
+chrono = "0.4"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
+raw-window-handle = "0.6"
+unicode-segmentation = "1"
+winreg = "0.56"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = true
