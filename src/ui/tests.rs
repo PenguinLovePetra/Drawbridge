@@ -10,7 +10,7 @@ use gpui::{
 
 use super::AppView;
 use super::components::layers::contains_focus;
-use super::theme::{palettes, styles, theme};
+use super::theme::{styles, theme};
 use crate::app::Library;
 use crate::data::store::tests::{TestStore, input, played};
 use crate::domain::{Game, ListView, Motion, Play, SortKey, Status, SteamGame, day_of, now};
@@ -438,33 +438,30 @@ async fn works_without_a_mouse(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn style_and_color_are_chosen_separately_and_saved(cx: &mut TestAppContext) {
+async fn each_style_has_its_own_colors(cx: &mut TestAppContext) {
     let mut ui = Ui::open(cx, &[]).await;
     let look = |ui: &mut Ui| {
-        let shown = ui
-            .cx
-            .update(|_, cx| (theme(cx).style.key.clone(), theme(cx).color.to_owned()));
-        let saved = ui.library(|library| {
-            let settings = library.settings();
-            (settings.style.clone(), settings.color.clone())
-        });
-        (shown, saved)
+        ui.cx
+            .update(|_, cx| (theme(cx).style.key.clone(), theme(cx).color.to_owned()))
     };
-    assert_eq!(look(&mut ui).0.1, "dark", "前のバージョンの設定を使う");
+    assert_eq!(look(&mut ui).1, "dark", "前のバージョンの設定を使う");
     ui.click("nav-1");
-    for palette in palettes() {
-        ui.click("theme-color");
-        ui.click(&format!("menu-{}", palette.name));
-        for style in styles().iter().rev() {
-            ui.click("theme-style");
-            ui.click(&format!("menu-{}", style.name));
-            let expected = (style.key.clone(), palette.key.clone());
-            assert_eq!(
-                look(&mut ui),
-                (expected.clone(), expected),
-                "スタイルを変えても、色は変わらない"
-            );
+    // どのスタイルでも、そのスタイルの色だけを選べる。
+    for style in styles() {
+        ui.click("theme-style");
+        ui.click(&format!("menu-{}", style.name));
+        for palette in &style.palettes {
+            ui.click("theme-color");
+            ui.click(&format!("menu-{}", palette.name));
+            assert_eq!(look(&mut ui), (style.key.clone(), palette.key.clone()));
         }
+    }
+    // スタイルを戻すと、そのスタイルで選んでいた色に戻る。
+    for style in styles() {
+        ui.click("theme-style");
+        ui.click(&format!("menu-{}", style.name));
+        let last = &style.palettes.last().unwrap().key;
+        assert_eq!(look(&mut ui), (style.key.clone(), last.clone()));
     }
     ui.click("motion");
     ui.click("menu-オフ");

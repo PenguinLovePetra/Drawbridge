@@ -1,6 +1,6 @@
 //! 設定。保存するときの名前と値の形も、すべてここで決める。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::SortKey;
 
@@ -55,9 +55,11 @@ impl ListView {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// 様式と配色の `key`。空なら、まだ選んでいない。
+    /// スタイルの `key`。空なら、まだ選んでいない。
     pub style: String,
-    pub color: String,
+    /// スタイルごとに選んだ色。スタイルを戻すと、色も前に選んだものに戻る。
+    /// 空のキーは、色を1つだけ保存していた頃の値で、まだ選んでいないスタイルに使う。
+    colors: BTreeMap<String, String>,
     pub motion: Motion,
     pub view: ListView,
     pub sort: SortKey,
@@ -79,7 +81,12 @@ impl Settings {
         };
         Settings {
             style: text("theme.style").unwrap_or(old_style).to_owned(),
-            color: text("theme.color").unwrap_or(old_color).to_owned(),
+            colors: text("theme.color")
+                .unwrap_or(old_color)
+                .split(',')
+                .map(|entry| entry.split_once(':').unwrap_or(("", entry)))
+                .map(|(style, color)| (style.to_owned(), color.to_owned()))
+                .collect(),
             motion: Motion::ALL
                 .into_iter()
                 .find(|motion| text("motion") == Some(motion.key()))
@@ -98,13 +105,27 @@ impl Settings {
         }
     }
 
+    pub fn color_of(&self, style: &str) -> &str {
+        let color = self.colors.get(style).or_else(|| self.colors.get(""));
+        color.map_or("", String::as_str)
+    }
+
+    pub fn set_color(&mut self, style: &str, color: &str) {
+        self.colors.insert(style.to_owned(), color.to_owned());
+    }
+
     /// 保存する名前と値。
     pub fn entries(&self) -> [(&'static str, String); 6] {
         let hidden: Vec<String> = self.hidden.iter().map(u32::to_string).collect();
+        let colors: Vec<String> = self
+            .colors
+            .iter()
+            .map(|(style, color)| format!("{style}:{color}"))
+            .collect();
         let direction = if self.reversed { "-" } else { "" };
         [
             ("theme.style", self.style.clone()),
-            ("theme.color", self.color.clone()),
+            ("theme.color", colors.join(",")),
             ("motion", self.motion.key().to_owned()),
             ("games.view", self.view.key().to_owned()),
             ("games.sort", format!("{direction}{}", self.sort.key())),
@@ -119,7 +140,7 @@ impl Default for Settings {
     }
 }
 
-/// 0.3までは、様式と配色を1つの値で保存していた。
+/// 0.3までは、スタイルと色を1つの値で保存していた。
 fn split_old_theme(theme: &str) -> (&str, &str) {
     match theme {
         "signal-light" => ("signal", "yellow"),
@@ -145,7 +166,9 @@ mod tests {
         ] {
             let settings = Settings {
                 style: "signal".into(),
-                color: "dark".into(),
+                colors: [("soft", "dark"), ("signal", "yellow")]
+                    .map(|(style, color)| (style.into(), color.into()))
+                    .into(),
                 motion,
                 view,
                 sort: SortKey::Rating,
@@ -158,16 +181,26 @@ mod tests {
     }
 
     #[test]
+    fn each_style_remembers_its_own_color() {
+        let mut settings = load(&[("theme.color", "light-red")]);
+        settings.set_color("signal", "yellow");
+        let saved = settings.entries().map(|(key, value)| (key.into(), value));
+        let settings = Settings::load(&saved.into());
+        assert_eq!(settings.color_of("signal"), "yellow");
+        assert_eq!(settings.color_of("soft"), "light-red");
+    }
+
+    #[test]
     fn values_of_older_versions_still_work() {
         let settings = load(&[("theme", "light-red"), ("steam.hidden", "1905180")]);
-        assert_eq!((&*settings.style, &*settings.color), ("", "light-red"));
+        assert_eq!(
+            (&*settings.style, settings.color_of("soft")),
+            ("", "light-red")
+        );
         assert!(settings.hidden.contains(&1905180));
         let settings = load(&[("theme", "signal-light"), ("games.sort", "-title")]);
-        assert_eq!((&*settings.style, &*settings.color), ("signal", "yellow"));
+        assert_eq!(settings.color_of(&settings.style), "yellow");
         assert_eq!((settings.sort, settings.reversed), (SortKey::Title, true));
-        // 片方だけを新しく選んでも、もう片方は変わらない。
-        let settings = load(&[("theme", "signal-light"), ("theme.style", "soft")]);
-        assert_eq!((&*settings.style, &*settings.color), ("soft", "yellow"));
         assert_eq!(load(&[("games.sort", "?"), ("motion", "?")]), load(&[]));
     }
 }

@@ -1,4 +1,4 @@
-# 計器盤のような、近未来風の様式。項目の説明は soft.toml にある。
+# 計器盤のような、近未来風のスタイル。項目の説明は soft.toml にある。
 
 key = "signal"
 name = "近未来"
@@ -30,3 +30,36 @@ rounded = false
 [motion]
 speed = 1.35
 bounce = 0.7
+
+[[palette]]
+key = "yellow"
+name = "イエロー"
+dark = false
+page = "#d6d9da"
+card = "#f4f5f5"
+text = "#101214"
+text_secondary = "#474d52"
+accent = "#ffd60a"
+accent_hover = "#f2c500"
+accent_text = "#584600"
+accent_ink = "#101214"
+accent_soft = "#ffd60a99"
+mark = "#101214"            # 黄色い線は明るい地で見えないので、黒で示す
+stroke = "#b4b9bc"
+flyout = "#fafafa"
+critical = "#a81c27"
+ink = "#101214"
+
+[[palette]]
+key = "dark"
+name = "ダーク"
+dark = true
+page = "#0d0f10"
+card = "#191c1e"
+text = "#f1f3f3"
+text_secondary = "#a3abaf"
+accent = "#ffd60a"
+accent_hover = "#ffe14d"
+accent_text = "#ffd60a"
+accent_ink = "#101214"
+stroke = "#ffffff24"

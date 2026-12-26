@@ -383,7 +383,7 @@ impl Render for AppView {
 
 /// Windowsの設定が変わっているかもしれないので、見た目を作り直す。
 fn refresh_look(settings: &Settings, window: &mut Window, cx: &mut App) {
-    theme::set_theme(&settings.style, &settings.color, cx);
+    theme::set_theme(settings, cx);
     set_motion(settings.motion, cx);
     theme::apply_to_window(window, cx);
 }

@@ -21,7 +21,7 @@ const POP: SpringConfig = SpringConfig::new(520., 20., 1.);
 /// 数字の回転。およそ0.6秒で止まる。
 const ROLL: SpringConfig = SpringConfig::new(110., 19., 1.);
 
-/// 様式に合わせて、速さと弾み方を変える。
+/// スタイルに合わせて、速さと弾み方を変える。
 fn tuned(spring: SpringConfig, cx: &App) -> SpringConfig {
     let motion = theme(cx).style.motion;
     SpringConfig::new(

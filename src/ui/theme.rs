@@ -1,11 +1,9 @@
-//! いま使っている見た目。様式と配色の定義ファイル (`assets/themes`) を組み合わせて作る。
+//! いま使っている見た目。スタイルの定義ファイル (`assets/themes`) から作る。
 //! 部品は、角の丸みや影や色を自分では決めず、ここにある値を使う。
 
 mod definition;
 
-pub use definition::{
-    Backdrop, Corners, Palette, Radius, SYSTEM, Style, automatic, palettes, styles,
-};
+pub use definition::{Backdrop, Corners, Palette, Radius, SYSTEM, Style, styles};
 
 use gpui::{
     App, BoxShadow, Font, FontFallbacks, FontWeight, Global, Hsla, Rgba, Styled, Window,
@@ -13,6 +11,8 @@ use gpui::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+
+use crate::domain::Settings;
 
 /// ウィンドウ操作ボタンの記号用。Windows 10には後者だけがある。
 pub const SYMBOL_FONT: &str = "Segoe Fluent Icons";
@@ -198,15 +198,15 @@ pub fn ring(color: Hsla) -> Vec<BoxShadow> {
     ]
 }
 
-/// Windowsの設定を読み直してテーマを作る。`style` と `color` は、保存してある値。
-pub fn set_theme(style: &str, color: &str, cx: &mut App) {
+/// 保存してある設定と、いまのWindowsの設定から、テーマを作る。
+pub fn set_theme(settings: &Settings, cx: &mut App) {
     let dark = matches!(
         cx.window_appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     );
-    let (color, palette) = definition::palette(color, dark);
+    let style = definition::style(&settings.style);
+    let (color, palette) = style.palette(settings.color_of(&style.key), dark);
     let installed = cx.text_system().all_font_names();
-    let style = definition::style(style);
     cx.set_global(Theme::new(style, color, palette, &installed));
     cx.refresh_windows();
 }
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn text_is_readable_in_every_theme() {
         for style in styles() {
-            for palette in palettes() {
+            for palette in &style.palettes {
                 check_palette(style, palette);
             }
         }

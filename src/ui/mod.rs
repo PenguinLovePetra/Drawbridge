@@ -21,7 +21,7 @@ const TITLE_BAR_HEIGHT: f32 = 64.;
 const PAGE_MARGIN: f32 = 28.;
 
 pub fn init(settings: &Settings, cx: &mut App) {
-    theme::set_theme(&settings.style, &settings.color, cx);
+    theme::set_theme(settings, cx);
     effects::set_motion(settings.motion, cx);
     components::init(cx);
     shell::bind_keys(cx);

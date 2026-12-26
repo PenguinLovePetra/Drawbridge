@@ -109,7 +109,7 @@ impl Render for Tooltip {
 pub enum Mark {
     /// 色の付いたアイコン。
     Icon(Icon, Hsla),
-    /// 配色の見本。地の色の丸に、アクセントカラーの点を載せる。
+    /// 色の見本。地の色の丸に、アクセントカラーの点を載せる。
     Swatch { page: Background, accent: Hsla },
 }
 
@@ -154,7 +154,7 @@ pub fn progress_bar(percent: u8, cx: &App) -> Div {
         })
 }
 
-/// 浮いた面。輪郭、影、角の飾りは様式で決まるので、面を作るときは必ずこれを使う。
+/// 浮いた面。輪郭、影、角の飾りはスタイルで決まるので、面を作るときは必ずこれを使う。
 pub fn surface(fill: Hsla, radius: f32, elevation: f32, cx: &App) -> Div {
     let theme = theme(cx);
     div()

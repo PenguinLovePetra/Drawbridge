@@ -13,7 +13,7 @@ use super::components::{
 };
 use super::effects::set_motion;
 use super::icon::Icon;
-use super::theme::{self, SYSTEM, TextRamp as _, automatic, palettes, styles, theme};
+use super::theme::{self, SYSTEM, Style, TextRamp as _, styles, theme};
 use crate::app::Library;
 use crate::domain::{Motion, Settings};
 
@@ -34,9 +34,9 @@ pub struct SettingsPage {
     shadows: CardShadows,
 }
 
-/// 選べる配色。設定に保存する値と、名前と、見本。
-fn colors() -> Vec<(&'static str, &'static str, Mark)> {
-    let [light, dark] = [false, true].map(automatic);
+/// そのスタイルで選べる色。設定に保存する値と、名前と、見本。
+fn colors(style: &'static Style) -> Vec<(&'static str, &'static str, Mark)> {
+    let [light, dark] = [false, true].map(|dark| style.automatic(dark));
     let halves = linear_gradient(
         90.,
         linear_color_stop(light.page, 0.5),
@@ -46,7 +46,7 @@ fn colors() -> Vec<(&'static str, &'static str, Mark)> {
         page: halves,
         accent: light.accent.into(),
     };
-    let palettes = palettes().iter().map(|palette| {
+    let palettes = style.palettes.iter().map(|palette| {
         let mark = Mark::Swatch {
             page: palette.page.into(),
             accent: palette.accent.into(),
@@ -86,7 +86,7 @@ impl SettingsPage {
             library.change_settings(cx, change);
             library.settings().clone()
         });
-        theme::set_theme(&settings.style, &settings.color, cx);
+        theme::set_theme(&settings, cx);
         theme::apply_to_window(window, cx);
         set_motion(settings.motion, cx);
     }
@@ -110,7 +110,7 @@ impl SettingsPage {
                 });
             },
         );
-        let choices = colors();
+        let choices = colors(current.style);
         let view = cx.entity();
         let color = Select::new(
             "theme-color",
@@ -121,9 +121,12 @@ impl SettingsPage {
                 .unwrap_or_default(),
             {
                 let keys: Vec<&str> = choices.iter().map(|&(key, ..)| key).collect();
+                let style = current.style;
                 move |ix, window, cx| {
                     view.update(cx, |this, cx| {
-                        this.change(window, cx, |settings| settings.color = keys[ix].into());
+                        this.change(window, cx, |settings| {
+                            settings.set_color(&style.key, keys[ix]);
+                        });
                     });
                 }
             },
