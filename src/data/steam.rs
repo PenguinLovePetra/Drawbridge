@@ -1,6 +1,7 @@
 //! 持っているSteamゲームを、Steamがローカルに置いているファイルから読む。
 //! 通信はせず、Steam側のファイルも変更しない。
 
+mod achievements;
 mod history;
 mod vdf;
 
@@ -11,7 +12,7 @@ use anyhow::{Context as _, Result};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
-use crate::domain::{Play, SteamGame};
+use crate::domain::{Achievements, Play, SteamGame};
 use vdf::Vdf;
 
 /// Steamworks共通ランタイム。ゲームではないが必ずマニフェストがある。
@@ -43,10 +44,12 @@ pub fn install_dirs() -> Result<HashMap<u32, PathBuf>> {
         .collect())
 }
 
-/// 持っているゲームの、これまでの時間と、いつ遊んだか。
+/// 持っているゲームの、これまでの時間と、いつ遊んだかと、実績の数。
+#[derive(Default)]
 pub struct Record {
     pub playtimes: HashMap<u32, Playtime>,
     pub plays: Vec<Play>,
+    pub achievements: HashMap<u32, Achievements>,
 }
 
 pub fn record() -> Result<Record> {
@@ -54,6 +57,7 @@ pub fn record() -> Result<Record> {
     Ok(Record {
         playtimes: steam.playtimes(),
         plays: steam.plays(),
+        achievements: steam.achievements(),
     })
 }
 
@@ -228,6 +232,22 @@ impl Steam {
             String::from_utf8_lossy(&bytes).into_owned()
         });
         history::parse_log(&log.join("\n"))
+    }
+
+    /// 複数アカウントがあるPCでは、いちばん多く解除している数を使う。
+    fn achievements(&self) -> HashMap<u32, Achievements> {
+        let mut result: HashMap<u32, Achievements> = HashMap::new();
+        let users = std::fs::read_dir(self.dir.join("userdata"));
+        for user in users.into_iter().flatten().flatten() {
+            let cache = user.path().join("config/librarycache");
+            for (appid, found) in achievements::read_folder(&cache) {
+                let best = result.entry(appid).or_insert(found);
+                if best.unlocked < found.unlocked {
+                    *best = found;
+                }
+            }
+        }
+        result
     }
 
     fn achievement_times(&self, appid: u32) -> BTreeSet<i64> {

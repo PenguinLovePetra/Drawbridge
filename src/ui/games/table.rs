@@ -11,7 +11,7 @@ use gpui::{
 use super::reorder::Shape;
 use super::{GamesPage, cover, sort_icon, status_glyph};
 use crate::domain::{Game, SortKey, Stars, format_date, format_duration};
-use crate::ui::components::{TestId as _, h_flex, progress_bar, stars};
+use crate::ui::components::{TestId as _, h_flex, stars};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::page_left;
 use crate::ui::theme::{TextRamp as _, theme};
@@ -24,7 +24,7 @@ const INSET: f32 = 8.;
 enum Column {
     Title,
     Status,
-    Progress,
+    Achievements,
     PlayTime,
     LastPlayed,
     Rating,
@@ -36,7 +36,7 @@ impl Column {
         let mut columns = vec![
             Column::Title,
             Column::Status,
-            Column::Progress,
+            Column::Achievements,
             Column::PlayTime,
             Column::LastPlayed,
         ];
@@ -50,7 +50,7 @@ impl Column {
         match self {
             Column::Title => "タイトル",
             Column::Status => "ステータス",
-            Column::Progress => "進捗",
+            Column::Achievements => "実績",
             Column::PlayTime => "プレイ時間",
             Column::LastPlayed => "最後に遊んだ日",
             Column::Rating => "評価",
@@ -61,7 +61,7 @@ impl Column {
         match self {
             Column::Title => Some(SortKey::Title),
             Column::Status => None,
-            Column::Progress => Some(SortKey::Progress),
+            Column::Achievements => Some(SortKey::Achievements),
             Column::PlayTime => Some(SortKey::PlayTime),
             Column::LastPlayed => Some(SortKey::RecentlyPlayed),
             Column::Rating => Some(SortKey::Rating),
@@ -83,7 +83,7 @@ impl Column {
         match self {
             Column::Title => cell.flex_1().min_w_0(),
             Column::Status => cell.flex_shrink_0().w(px(132.)),
-            Column::Progress => cell.flex_shrink_0().w(px(136.)),
+            Column::Achievements => cell.flex_shrink_0().w(px(104.)),
             Column::PlayTime => cell.flex_shrink_0().w(px(120.)),
             Column::LastPlayed => cell.flex_shrink_0().w(px(148.)),
             Column::Rating => cell.flex_shrink_0().w(px(108.)),
@@ -233,11 +233,10 @@ impl GamesPage {
                             true => "記録中",
                             false => game.status.label(),
                         }),
-                    Column::Progress if game.progress == 0 => cell.child("-"),
-                    Column::Progress => cell
-                        .gap_2()
-                        .child(div().w(px(40.)).child(format!("{}%", game.progress)))
-                        .child(div().flex_1().child(progress_bar(game.progress, cx))),
+                    Column::Achievements => cell.child(match game.achievements {
+                        Some(found) => format!("{} / {}", found.unlocked, found.total),
+                        None => "-".to_owned(),
+                    }),
                     Column::PlayTime => cell.child(match game.total_seconds {
                         0 => "-".to_owned(),
                         seconds => format_duration(seconds),

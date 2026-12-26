@@ -9,10 +9,10 @@ use gpui::{
     Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::heatmap::{DayPicked, HeatMap, last_year};
 use super::{GamesPage, cover};
 use crate::app::Library;
 use crate::domain::{Activity, Game, duration_parts, format_duration};
+use crate::ui::components::heatmap::{DayPicked, HeatMap, last_year};
 use crate::ui::components::motion::figure;
 use crate::ui::components::{
     Anchor, Button, ButtonKind, CardShadows, Mark, Scroll, Select, TestId as _, h_flex, page,

@@ -61,6 +61,7 @@ impl GamesPage {
             .map(|ix| games[ix].id)
             .collect();
         self.hovered = None;
+        self.peek.close();
         self.reorder = Some(Reorder {
             id,
             start: order.clone(),

@@ -12,7 +12,7 @@ use super::reorder::Shape;
 use super::tilt::Tilt;
 use super::{GamesPage, cover, status_glyph};
 use crate::domain::{Game, format_hours};
-use crate::ui::components::{PAGE_GAP, PAGE_TOP, TestId as _, h_flex, progress_bar, v_flex};
+use crate::ui::components::{PAGE_GAP, PAGE_TOP, TestId as _, h_flex, v_flex};
 use crate::ui::theme::{TextRamp as _, theme};
 use crate::ui::{PAGE_MARGIN, page_left};
 
@@ -22,7 +22,7 @@ pub(super) const PADDING: f32 = 12.;
 pub(super) const LIST_TOP: f32 = PAGE_TOP + PAGE_GAP - PADDING;
 const GAP: f32 = 2.;
 const MIN_WIDTH: f32 = 180.;
-const CAPTION_HEIGHT: f32 = 56.;
+const CAPTION_HEIGHT: f32 = 50.;
 
 /// 1枚の大きさ。ウィンドウの幅に合わせて、右端に半端な余白が残らないようにする。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,7 +120,7 @@ impl GamesPage {
         let landing = self.landing_place(id);
         let is_landing = landing.is_some();
         let place = landing.unwrap_or_default();
-        let (source, area) = (place.clone(), place.clone());
+        let (source, area, beside) = (place.clone(), place.clone(), place.clone());
         let (flat, pressed) = (theme.control, theme.control_hover);
         let picture = cover(game, radius, true, cx);
         let picture = match effects {
@@ -169,7 +169,9 @@ impl GamesPage {
                     .hover(move |style| style.bg(flat))
                     .active(move |style| style.bg(pressed)),
             })
-            .on_hover(cx.listener(move |this, inside: &bool, _, cx| this.hover(id, *inside, cx)))
+            .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                this.hover(id, *inside, &beside, cx);
+            }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 let (area, at) = (area.bounds(), event.position);
                 let pointer = point(
@@ -198,18 +200,8 @@ impl GamesPage {
                     .when(!is_landing, |this| this.child(picture).children(badge)),
             )
             .child(
-                // 進捗のないゲームでも場所を空けておき、題名の位置を揃える。
                 div()
-                    .h(px(4.))
-                    .mt_2()
-                    .flex_shrink_0()
-                    .when(game.progress > 0, |this| {
-                        this.child(progress_bar(game.progress, cx))
-                    }),
-            )
-            .child(
-                div()
-                    .mt_1()
+                    .mt(px(10.))
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .child(game.title.clone()),

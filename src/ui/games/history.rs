@@ -4,23 +4,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike as _, Local, Months, NaiveDate};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::detail::{delete_button, section};
 use super::forms;
-use super::heatmap::{DayPicked, HeatMap, STRENGTH};
 use crate::app::Library;
 use crate::domain::{Session, day_of, first_of, format_duration, play_level};
+use crate::ui::components::heatmap::{DayPicked, HeatMap, STRENGTH};
 use crate::ui::components::layers::show_toast;
 use crate::ui::components::{
-    Button, ButtonKind, CardShadows, Scroll, Severity, TestId as _, Toast, Turn, h_flex,
-    scroll_area, tooltip, v_flex,
+    Button, ButtonKind, CardShadows, Days, Scroll, Severity, TestId as _, Toast, Turn, h_flex,
+    hover_day, scroll_area, tooltip, v_flex,
 };
 use crate::ui::icon::Icon;
-use crate::ui::theme::{TextRamp as _, ring, theme};
+use crate::ui::theme::{TextRamp as _, theme};
 
 const ROW_HEIGHT: f32 = 36.;
 /// 1日にこれより多く遊んだ日だけ、中でスクロールする。
@@ -36,6 +36,8 @@ pub struct History {
     /// Steamの実績を解除した日。記録が残っていない昔のプレイの手がかりになる。
     achieved: BTreeSet<NaiveDate>,
     selected: NaiveDate,
+    /// カレンダーで、マウスが乗っている日。
+    hovered: Option<NaiveDate>,
     turn: Turn,
     /// 1年分の、このゲームの記録。
     year: Entity<HeatMap>,
@@ -67,6 +69,7 @@ impl History {
             played: BTreeMap::new(),
             achieved: BTreeSet::new(),
             selected: today,
+            hovered: None,
             turn: Turn::new(today),
             year,
             scroll: Scroll::default(),
@@ -170,33 +173,25 @@ impl History {
         &self,
         month: NaiveDate,
         date: NaiveDate,
-        cell: Div,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<Stateful<Div>> {
         let theme = theme(cx);
         let future = date > Local::now().date_naive();
         if first_of(date) != month {
-            return cell.into_any_element();
+            return None;
         }
         let seconds = self.played.get(&date).copied().unwrap_or_default();
         let achieved = self.achieved.contains(&date);
         let strength = STRENGTH[play_level(seconds)];
-        let hover = theme.control;
-        let mut shadow = Vec::new();
-        if date == self.selected {
-            shadow = ring(theme.text);
-        }
+        let hover = theme.card.blend(theme.control);
         let hint = match (seconds > 0, achieved) {
             (true, _) => Some(format_duration(seconds)),
             (false, true) => Some("実績を解除した日".to_owned()),
             (false, false) => None,
         };
-        let day = h_flex()
+        let day = div()
             .id(date.num_days_from_ce() as usize)
             .test_id(format!("history-{date}"))
-            .size(px(32.))
-            .justify_center()
-            .rounded(px(theme.radius.pill.min(16.)))
             .text_color(match (strength == 1., future) {
                 (true, _) => theme.accent_ink,
                 (_, true) => theme.text_disabled,
@@ -204,14 +199,17 @@ impl History {
             })
             .when(strength == 1., |this| this.font_weight(FontWeight::BOLD))
             .when(strength > 0., |this| {
-                this.bg(theme.accent.opacity(strength))
+                this.bg(theme.card.blend(theme.accent.opacity(strength)))
             })
             .when(strength == 0. && achieved, |this| {
                 this.border_1().border_color(theme.accent_text)
             })
-            .shadow(shadow)
             .when(!future, |this| {
                 this.cursor_pointer()
+                    .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                        hover_day(&mut this.hovered, date, *inside);
+                        cx.notify();
+                    }))
                     .when(strength == 0., |this| {
                         this.hover(move |style| style.bg(hover))
                     })
@@ -222,7 +220,7 @@ impl History {
             })
             .when_some(hint, |this, hint| this.tooltip(tooltip(hint)))
             .child(date.day().to_string());
-        cell.child(day).into_any_element()
+        Some(day)
     }
 
     fn render_session(
@@ -348,7 +346,12 @@ impl Render for History {
                 true,
             ));
         let days = self.turn.days(
-            |month, date, cell| self.render_day(month, date, cell, cx),
+            Days {
+                selected: self.selected,
+                hovered: self.hovered,
+                filled: false,
+            },
+            |month, date| self.render_day(month, date, cx),
             cx,
         );
         section(Icon::History, "プレイ履歴", Some(months), &self.shadows, cx)

@@ -4,7 +4,6 @@ mod activity;
 mod detail;
 mod forms;
 mod grid;
-mod heatmap;
 mod history;
 mod reorder;
 mod steam_import;
@@ -31,13 +30,15 @@ use super::PAGE_MARGIN;
 use super::components::layers::{confirm, open_menu, show_toast};
 use super::components::motion::{entrance, rise};
 use super::components::{
-    Anchor, Button, ButtonKind, Mark, MenuItem, PAGE_TOP, Scroll, Select, Severity, TestId as _,
-    Toast, card, h_flex, heading_mark, page_header, scrollbar, surface, v_flex,
+    Anchor, Button, ButtonKind, Mark, MenuItem, PAGE_TOP, Peek, Scroll, Select, Severity,
+    TestId as _, Toast, card, h_flex, heading_mark, page_header, scrollbar, stars, surface, v_flex,
 };
 use super::icon::{Icon, icon};
 use super::theme::{TextRamp as _, theme};
 use crate::app::Library;
-use crate::domain::{Game, ListView, SortKey, Status, visible_games};
+use crate::domain::{
+    Game, ListView, SortKey, Stars, Status, format_date, format_duration, visible_games,
+};
 use activity::ActivityView;
 use detail::DetailView;
 use reorder::{Dragged, Reorder};
@@ -107,6 +108,9 @@ pub struct GamesPage {
     cursor: usize,
     /// マウスが乗っているゲーム。
     hovered: Option<i64>,
+    peek: Peek,
+    /// 横に詳しく出しているゲームと、その最後のメモ。
+    peeked: Option<(i64, Option<SharedString>)>,
     /// そのゲームのカバーの中での、マウスの位置。左上が0、右下が1。
     pointer: Point<f32>,
     wave: Wave,
@@ -147,6 +151,8 @@ impl GamesPage {
             list_focus: cx.focus_handle().tab_stop(true),
             cursor: 0,
             hovered: None,
+            peek: Peek::default(),
+            peeked: None,
             pointer: point(0.5, 0.5),
             wave: Wave::new(0),
             _subscriptions: subscriptions,
@@ -162,6 +168,7 @@ impl GamesPage {
         cx: &mut Context<Self>,
     ) {
         self.hovered = None;
+        self.peek.close();
         self.landing = None;
         let library = self.library.clone();
         let page = cx.weak_entity();
@@ -273,6 +280,55 @@ impl GamesPage {
         Some(deferred(flight))
     }
 
+    /// 開かなくても、評価や最後のメモまで分かるようにする。ないものは書かない。
+    fn render_peek(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+        let (id, memo) = self.peeked.as_ref()?;
+        let game = self.library.read(cx).game(*id)?;
+        let theme = theme(cx);
+        let fact = |glyph: Icon, text: String| {
+            h_flex()
+                .gap_2()
+                .child(icon(glyph, 16.).text_color(theme.text_secondary))
+                .child(text)
+        };
+        let content = v_flex()
+            .gap(px(10.))
+            .child(div().body_strong().line_clamp(3).child(game.title.clone()))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(status_glyph(game.status, 16., cx))
+                    .child(game.status.label())
+                    .child(div().flex_1())
+                    .when(game.rating > Stars::default(), |this| {
+                        this.child(stars(game.rating, 15., cx))
+                    }),
+            )
+            .children(
+                (game.total_seconds > 0)
+                    .then(|| fact(Icon::Clock, format_duration(game.total_seconds))),
+            )
+            .children(
+                game.last_played
+                    .map(|time| fact(Icon::Calendar, format_date(time))),
+            )
+            .children(game.achievements.map(|found| {
+                let text = format!("{} / {}", found.unlocked, found.total);
+                fact(Icon::Certificate, text)
+            }))
+            .children(memo.clone().map(|memo| {
+                div()
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(theme.divider)
+                    .text_color(theme.text_secondary)
+                    .line_clamp(4)
+                    .child(memo)
+            }));
+        self.peek
+            .render(content.test_id("peek").into_any_element(), window, cx)
+    }
+
     fn visible(&self, cx: &App) -> Vec<usize> {
         let games = self.library.read(cx).games();
         match &self.reorder {
@@ -292,7 +348,8 @@ impl GamesPage {
         self.wave = Wave::new(self.wave.number + 1);
     }
 
-    fn hover(&mut self, id: i64, inside: bool, cx: &mut Context<Self>) {
+    /// `place` はカバーの場所。少し待つと、その横に詳しい内容が出る。
+    fn hover(&mut self, id: i64, inside: bool, place: &Anchor, cx: &mut Context<Self>) {
         let inside = inside && self.reorder.is_none();
         // 隣へ移ったときは、隣に乗った知らせが先に届くことがある。
         let next = match inside {
@@ -301,6 +358,19 @@ impl GamesPage {
         };
         if self.hovered != next {
             self.hovered = next;
+            match next {
+                Some(id) => self.peek.wait(
+                    place.clone(),
+                    cx,
+                    |this| &mut this.peek,
+                    move |this, cx| {
+                        let memos = this.library.update(cx, |library, cx| library.memos(id, cx));
+                        let last = memos.and_then(|memos| Some(memos.first()?.text.clone().into()));
+                        this.peeked = Some((id, last));
+                    },
+                ),
+                None => self.peek.close(),
+            }
             cx.notify();
         }
     }
@@ -424,6 +494,7 @@ impl GamesPage {
             return;
         };
         let running = self.library.read(cx).is_running(id);
+        self.peek.close();
         let mut items = vec![
             MenuItem::new(play_label(game))
                 .icon(Icon::Play)
@@ -696,7 +767,14 @@ impl GamesPage {
                     .track_focus(&self.list_focus)
                     .tab_index(0)
                     .on_key_down(cx.listener(Self::on_list_key))
-                    .on_drag_move::<Dragged>(cx.listener(|_, _, _, cx| cx.notify()))
+                    .on_drag_move::<Dragged>(cx.listener(|this, _, _, cx| {
+                        this.peek.close();
+                        cx.notify();
+                    }))
+                    .on_scroll(cx.listener(|this, _, _, cx| {
+                        this.peek.close();
+                        cx.notify();
+                    }))
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -745,6 +823,7 @@ impl Render for GamesPage {
             .on_drop(cx.listener(Self::on_drop))
             .child(list.with_animation("list-in", entrance(260), |this, t| this.opacity(t)))
             .children(self.render_landing(cx))
+            .children(self.render_peek(window, cx))
     }
 }
 
@@ -814,7 +893,7 @@ fn sort_icon(sort: SortKey) -> Icon {
         SortKey::RecentlyPlayed => Icon::History,
         SortKey::Title => Icon::SortTitle,
         SortKey::PlayTime => Icon::Clock,
-        SortKey::Progress => Icon::Trend,
+        SortKey::Achievements => Icon::Certificate,
         SortKey::Rating => Icon::Star,
         SortKey::Added => Icon::CalendarAdd,
         SortKey::Manual => Icon::DragHandle,
@@ -828,7 +907,7 @@ fn confirm_delete(library: &Entity<Library>, id: i64, window: &mut Window, cx: &
     let library = library.clone();
     confirm(
         format!("「{title}」を一覧から削除しますか？"),
-        "プレイ履歴と進捗メモも消え、元に戻せません。ゲーム本体は残ります。",
+        "プレイ履歴とメモも消え、元に戻せません。ゲーム本体は残ります。",
         "削除",
         window,
         cx,

@@ -1,4 +1,4 @@
-//! 遊んだ記録と、進捗のメモ。
+//! 遊んだ記録と、メモ。
 
 /// これより短いプレイは、起動に失敗しただけのことが多いので残さない。
 pub const MIN_SESSION: i64 = 60;
@@ -16,9 +16,8 @@ pub struct Session {
 }
 
 #[derive(Clone, Debug)]
-pub struct ProgressLog {
+pub struct Memo {
     pub id: i64,
     pub created_at: i64,
-    pub progress: u8,
     pub text: String,
 }

@@ -85,7 +85,6 @@ icons! {
     StarFilled => "star_filled.svg",
     StarHalf => "star_half_filled.svg",
     Title => "text_t_regular.svg",
-    Trend => "arrow_trending_regular.svg",
     Trophy => "trophy_filled.svg",
 }
 

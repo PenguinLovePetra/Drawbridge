@@ -1,4 +1,4 @@
-//! 1本のゲームの詳細。起動、進捗、評価、メモ、プレイ履歴。
+//! 1本のゲームの詳細。起動、ステータス、評価、メモ、プレイ履歴。
 
 use std::time::Duration;
 
@@ -16,13 +16,13 @@ use super::{
 };
 use crate::app::Library;
 use crate::domain::{
-    Game, ProgressLog, Status, duration_parts, format_date, format_date_time, format_duration,
+    Game, Memo, Status, duration_parts, format_date, format_date_time, format_duration,
 };
 use crate::ui::components::layers::{open_menu, show_toast};
 use crate::ui::components::motion::{entrance, figure, rise};
 use crate::ui::components::{
-    Anchor, Button, ButtonKind, CardShadows, MenuItem, PAGE_GAP, PAGE_TOP, Rating, Scroll, Select,
-    Severity, Slider, SliderEvent, TextInput, Toast, h_flex, page, scroll_area, v_flex,
+    Anchor, Button, ButtonKind, CONTROL_HEIGHT, CardShadows, MenuItem, PAGE_GAP, PAGE_TOP, Rating,
+    Scroll, Select, Severity, TextInput, Toast, h_flex, page, scroll_area, v_flex,
 };
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
@@ -40,16 +40,13 @@ pub struct DetailView {
     from: Option<Bounds<Pixels>>,
     /// このページでのカバーの場所。
     cover: Anchor,
-    /// スライダーを動かしている間の値。離したときに保存する。
-    progress: u8,
-    slider: Entity<Slider>,
     memo: Entity<TextInput>,
-    logs: Vec<ProgressLog>,
+    logs: Vec<Memo>,
     history: Entity<History>,
     shadows: CardShadows,
     scroll: Scroll,
     logs_scroll: Scroll,
-    _subscriptions: Vec<Subscription>,
+    _subscription: Subscription,
 }
 
 impl DetailView {
@@ -74,30 +71,12 @@ impl DetailView {
             })
             .detach();
         }
-        let progress = library
-            .read(cx)
-            .game(game_id)
-            .map_or(0, |game| game.progress);
-        let slider = cx.new(|cx| Slider::new("progress", "進捗", progress, cx));
         let memo = cx.new(|cx| {
-            TextInput::new("memo", "進捗メモ", window, cx)
+            TextInput::new("memo", "メモ", window, cx)
                 .placeholder("どこまで進んだか、次にやることなど")
                 .multiline()
         });
-        let subscriptions = vec![
-            cx.observe(&library, |this, _, cx| this.reload(cx)),
-            cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| match *event {
-                SliderEvent::Changed(progress) => {
-                    this.progress = progress;
-                    cx.notify();
-                }
-                SliderEvent::Committed(progress) => {
-                    let id = this.game_id;
-                    this.library
-                        .update(cx, |library, cx| library.set_progress(id, progress, cx));
-                }
-            }),
-        ];
+        let subscription = cx.observe(&library, |this, _, cx| this.reload(cx));
         let shadows = CardShadows::default();
         let history = cx.new(|cx| History::new(library.clone(), game_id, shadows.clone(), cx));
         let mut view = DetailView {
@@ -106,15 +85,13 @@ impl DetailView {
             game_id,
             from,
             cover: Anchor::default(),
-            progress,
-            slider,
             memo,
             logs: Vec::new(),
             history,
             shadows,
             scroll: Scroll::default(),
             logs_scroll: Scroll::default(),
-            _subscriptions: subscriptions,
+            _subscription: subscription,
         };
         view.reload(cx);
         view
@@ -139,17 +116,17 @@ impl DetailView {
 
     fn save_memo(&mut self, cx: &mut Context<Self>) {
         let text = self.memo.read(cx).text().trim().to_owned();
-        let (id, progress) = (self.game_id, self.progress);
+        let id = self.game_id;
         let saved = self
             .library
-            .update(cx, |library, cx| library.add_memo(id, progress, &text, cx));
+            .update(cx, |library, cx| library.add_memo(id, &text, cx));
         if saved {
             self.memo.update(cx, |memo, cx| memo.set_text("", cx));
             self.logs_scroll.jump_to(0.);
         }
     }
 
-    fn delete_log(&mut self, log: &ProgressLog, cx: &mut Context<Self>) {
+    fn delete_log(&mut self, log: &Memo, cx: &mut Context<Self>) {
         let (game_id, log) = (self.game_id, log.clone());
         let library = self.library.clone();
         if library.update(cx, |library, cx| library.delete_memo(log.id, cx)) {
@@ -347,19 +324,25 @@ impl DetailView {
                 )
                 .child(control)
         };
-        let progress = h_flex().flex_1().gap_3().child(self.slider.clone()).child(
-            // 桁が増えても、単位は右端から動かない。
+        // Steamから写すだけの数なので、変えられない。
+        let achievements = game.achievements.map(|found| {
             h_flex()
-                .w(px(64.))
-                .flex_shrink_0()
-                .justify_end()
+                .h(px(CONTROL_HEIGHT))
+                .items_end()
                 .child(figure(
-                    "percent",
-                    [(i64::from(self.progress), "%")],
+                    "achievements",
+                    [(i64::from(found.unlocked), "")],
                     20.,
                     cx,
-                )),
-        );
+                ))
+                .child(
+                    div()
+                        .pb(px(3.))
+                        .text_color(secondary)
+                        .child(format!("/ {}", found.total)),
+                )
+                .into_any_element()
+        });
         self.shadows
             .card(cx)
             .p_5()
@@ -367,8 +350,8 @@ impl DetailView {
             .flex_col()
             .gap_3()
             .child(row(Icon::Flag, "ステータス", status.into_any_element()))
-            .child(row(Icon::Trend, "進捗", progress.into_any_element()))
             .child(row(Icon::Star, "評価", rating.into_any_element()))
+            .children(achievements.map(|found| row(Icon::Certificate, "実績", found)))
     }
 
     /// 1年分の記録。押した日が、上のカレンダーに出る。
@@ -402,7 +385,6 @@ impl DetailView {
                         .caption()
                         .text_color(secondary)
                         .child(format_date_time(log.created_at))
-                        .child(format!("{}%", log.progress))
                         .child(div().flex_1())
                         .child(delete_button(
                             ("delete-log", log.id as u64),
@@ -411,7 +393,7 @@ impl DetailView {
                 )
                 .child(div().pr_8().child(log.text.clone()))
         }));
-        section(Icon::Note, "進捗メモ", None::<Div>, &self.shadows, cx)
+        section(Icon::Note, "メモ", None::<Div>, &self.shadows, cx)
             .child(self.memo.clone())
             // 書き始めるまでは、保存するものがない。
             .when(!empty, |this| {
@@ -419,7 +401,7 @@ impl DetailView {
                     h_flex().justify_end().child(
                         Button::new("save-memo")
                             .icon(Icon::Save)
-                            .label(format!("進捗{}%で記録", self.progress))
+                            .label("記録")
                             .on_click(cx.listener(|this, _, _, cx| this.save_memo(cx))),
                     ),
                 )

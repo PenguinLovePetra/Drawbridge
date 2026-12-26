@@ -1,15 +1,15 @@
 use std::rc::Rc;
 
-use chrono::{Datelike as _, Days, Local, Months, NaiveDate};
+use chrono::{Datelike as _, Local, Months, NaiveDate};
 use gpui::{
-    AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnimationExt as _, App, AppContext as _, Bounds, Context, Div, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    point, prelude::FluentBuilder as _, px, relative, size,
 };
 
 use super::layers::{Dismiss, close_flyout, open_flyout};
-use super::motion::turning;
+use super::motion::{Glider, pop, turning};
 use super::{Anchor, Button, ButtonKind, TestId as _, ValueHandler, h_flex, v_flex};
 use crate::domain::first_of;
 use crate::ui::icon::{Icon, icon};
@@ -17,6 +17,10 @@ use crate::ui::theme::{TextRamp as _, theme};
 
 const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 const CELL: f32 = 36.;
+/// 日付の丸。
+const FACE: f32 = 32.;
+/// 選んだ日の印と、日付の丸との間。
+const RING_GAP: f32 = 3.;
 
 /// 日付を示すボタン。押すとカレンダーが開く。未来の日は選べない。
 pub fn date_button(
@@ -38,6 +42,7 @@ pub fn date_button(
                     today: Local::now().date_naive(),
                     on_pick: on_pick.clone(),
                     turn: Turn::new(date),
+                    hovered: None,
                     focus: cx.focus_handle(),
                 });
                 open_flyout(calendar, anchor.bounds(), window, cx);
@@ -50,6 +55,7 @@ struct Calendar {
     today: NaiveDate,
     on_pick: ValueHandler<NaiveDate>,
     turn: Turn,
+    hovered: Option<NaiveDate>,
     focus: FocusHandle,
 }
 
@@ -62,7 +68,7 @@ impl Focusable for Calendar {
 /// その月の1日を含む週の日曜日。
 fn first_cell(month: NaiveDate) -> NaiveDate {
     let first = first_of(month);
-    first - Days::new(u64::from(first.weekday().num_days_from_sunday()))
+    first - chrono::Days::new(u64::from(first.weekday().num_days_from_sunday()))
 }
 
 impl Calendar {
@@ -84,10 +90,10 @@ impl Calendar {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let date = self.selected;
         let next = match event.keystroke.key.as_str() {
-            "left" => date.checked_sub_days(Days::new(1)),
-            "right" => date.checked_add_days(Days::new(1)),
-            "up" => date.checked_sub_days(Days::new(7)),
-            "down" => date.checked_add_days(Days::new(7)),
+            "left" => date.checked_sub_days(chrono::Days::new(1)),
+            "right" => date.checked_add_days(chrono::Days::new(1)),
+            "up" => date.checked_sub_days(chrono::Days::new(7)),
+            "down" => date.checked_add_days(chrono::Days::new(7)),
             "pageup" => date.checked_sub_months(Months::new(1)),
             "pagedown" => date.checked_add_months(Months::new(1)),
             "enter" | "space" if self.focus.is_focused(window) => {
@@ -98,6 +104,41 @@ impl Calendar {
         cx.stop_propagation();
         self.select(next, cx);
     }
+}
+
+/// カレンダーの中で、目立たせる日。
+pub struct Days {
+    pub selected: NaiveDate,
+    /// マウスが乗っている日。
+    pub hovered: Option<NaiveDate>,
+    /// 選んだ日を、縁取る代わりに塗る。
+    pub filled: bool,
+}
+
+fn face_radius(cx: &App) -> f32 {
+    theme(cx).radius.pill.min(FACE / 2.)
+}
+
+/// 乗せるとふくらんで浮く、日付の丸。
+fn swelling(face: Stateful<Div>, date: NaiveDate, hovered: bool, cx: &App) -> impl IntoElement {
+    const SWELL: f32 = 7.;
+    let (radius, shade) = (face_radius(cx), theme(cx).shade());
+    let target = if hovered { 1. } else { 0. };
+    face.flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .with_spring(
+            ("swell", date.num_days_from_ce() as usize),
+            pop(cx).with_epsilon(0.01).to(target),
+            move |this, swell| {
+                let side = FACE + SWELL * swell;
+                this.size(px(side))
+                    .rounded(px(radius * side / FACE))
+                    .text_size(px(14. + 2. * swell))
+                    .when(swell > 0.05, |this| this.shadow(shade.at(9. * swell)))
+            },
+        )
 }
 
 /// 見ている月。変えると、前の月が押し出され、進んだ側から新しい月が入ってくる。
@@ -166,15 +207,50 @@ impl Turn {
     }
 
     /// 曜日と、いつも6週分の日付。月によって高さが変わらない。
-    /// `day` は、描いている月の1日と、日付と、その日を入れる枠を受け取る。
-    pub fn days(&self, day: impl Fn(NaiveDate, NaiveDate, Div) -> AnyElement, cx: &App) -> Div {
+    /// `day` は、描いている月の1日と、日付を受け取って、その日の丸を返す。
+    pub fn days(
+        &self,
+        days: Days,
+        day: impl Fn(NaiveDate, NaiveDate) -> Option<Stateful<Div>>,
+        cx: &App,
+    ) -> Div {
+        let Days {
+            selected,
+            hovered,
+            filled,
+        } = days;
         let cell = || h_flex().flex_1().h(px(CELL)).justify_center();
         let weeks = |month: NaiveDate| {
             let start = first_cell(month);
             v_flex().children((0..6).map(|week| {
-                h_flex()
-                    .children((0..7).map(|ix| day(month, start + Days::new(week * 7 + ix), cell())))
+                h_flex().children((0..7).map(|ix| {
+                    let date = start + chrono::Days::new(week * 7 + ix);
+                    let face = day(month, date);
+                    cell()
+                        .children(face.map(|face| swelling(face, date, hovered == Some(date), cx)))
+                }))
             }))
+        };
+        // 選んだ日の印は、前に選んでいた日から滑ってくる。
+        let marker = (first_of(selected) == self.month).then(|| {
+            let days = (selected - first_cell(self.month)).num_days() as f32;
+            let (row, column) = ((days / 7.).floor(), days % 7.);
+            let (theme, gap) = (theme(cx), if filled { 0. } else { RING_GAP });
+            let side = FACE + gap * 2.;
+            let place = move |area: Bounds<Pixels>| {
+                let width = area.size.width / 7.;
+                let center = point(width * (column + 0.5), px(CELL * (row + 0.5)));
+                let corner = area.origin + center - point(px(side / 2.), px(side / 2.));
+                Bounds::new(corner, size(px(side), px(side)))
+            };
+            let marker = Glider::to("selected-day", place, theme.accent);
+            let marker = marker.rounded(face_radius(cx) + gap);
+            if filled { marker } else { marker.ring() }
+        });
+        let (under, over) = if filled {
+            (marker, None)
+        } else {
+            (None, marker)
         };
         v_flex()
             .child(h_flex().children(WEEKDAYS.map(|name| {
@@ -183,7 +259,21 @@ impl Turn {
                     .text_color(theme(cx).text_secondary)
                     .child(name)
             })))
-            .child(self.turn("days", weeks).h(px(CELL * 6.)))
+            .child(
+                div()
+                    .relative()
+                    .children(under)
+                    .child(self.turn("days", weeks).h(px(CELL * 6.)))
+                    .children(over),
+            )
+    }
+}
+
+/// 隣の日へ移ったときは、隣に乗った知らせが先に届くことがある。
+pub fn hover_day(hovered: &mut Option<NaiveDate>, date: NaiveDate, inside: bool) {
+    match inside {
+        true => *hovered = Some(date),
+        false => *hovered = hovered.filter(|&hovered| hovered != date),
     }
 }
 
@@ -206,15 +296,15 @@ impl Render for Calendar {
                     this.select(next, cx);
                 }))
         };
-        let day = |month: NaiveDate, date: NaiveDate, cell: Div| {
+        let day = |month: NaiveDate, date: NaiveDate| {
             let is_selected = date == self.selected;
             let is_today = date == self.today;
             let enabled = date <= self.today;
             let in_month = first_of(date) == month;
-            let hover = theme.control;
-            cell.id(date.num_days_from_ce() as usize)
+            let hover = theme.flyout.blend(theme.control);
+            let day = div()
+                .id(date.num_days_from_ce() as usize)
                 .test_id(format!("day-{date}"))
-                .rounded(px(theme.radius.control))
                 .text_color(match (is_selected, enabled, in_month) {
                     (true, ..) => theme.accent_ink,
                     (_, false, _) => theme.text_disabled,
@@ -225,15 +315,26 @@ impl Render for Calendar {
                 .when(is_today || is_selected, |this| {
                     this.font_weight(FontWeight::BOLD)
                 })
-                .when(is_selected, |this| this.bg(theme.accent))
                 .when(enabled, |this| {
-                    this.when(!is_selected, |this| {
-                        this.cursor_pointer().hover(move |style| style.bg(hover))
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick(date, window, cx)))
+                    this.cursor_pointer()
+                        .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                            hover_day(&mut this.hovered, date, *inside);
+                            cx.notify();
+                        }))
+                        .when(!is_selected, |this| {
+                            this.hover(move |style| style.bg(hover))
+                        })
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.pick(date, window, cx)),
+                        )
                 })
-                .child(date.day().to_string())
-                .into_any_element()
+                .child(date.day().to_string());
+            Some(day)
+        };
+        let days = Days {
+            selected: self.selected,
+            hovered: self.hovered,
+            filled: true,
         };
         v_flex()
             .id("calendar")
@@ -250,7 +351,7 @@ impl Render for Calendar {
                     .child(step("previous-month", Icon::ChevronLeft, "前の月", false))
                     .child(step("next-month", Icon::ChevronRight, "次の月", true)),
             )
-            .child(self.turn.days(day, cx))
+            .child(self.turn.days(days, day, cx))
     }
 }
 

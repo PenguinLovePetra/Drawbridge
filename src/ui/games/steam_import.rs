@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(titles, ["Alpha", "ガンマ"]);
         // 自分で外したゲームは、更新しても勝手に加わらない。
         library.update(&mut ui.cx, |library, cx| {
-            library.apply_steam(&found, &[], cx)
+            library.apply_steam(&found, &Default::default(), cx)
         });
         assert_eq!(ui.library(|library| library.games().len()), 2);
     }

@@ -1,6 +1,7 @@
 //! 画面を実際に描画し、クリックと入力で主要な操作をたどる。
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 // `*` で読み込むと、標準の `#[test]` が隠れてコンパイルできなくなる。
 use gpui::{
@@ -12,6 +13,7 @@ use super::AppView;
 use super::components::layers::contains_focus;
 use super::theme::{styles, theme};
 use crate::app::Library;
+use crate::data::steam::Record;
 use crate::data::store::tests::{TestStore, input, played};
 use crate::domain::{Game, ListView, Motion, Play, SortKey, Status, SteamGame, day_of, now};
 
@@ -130,11 +132,11 @@ impl Ui {
             .read_with(&self.cx, |view, _| view.library.clone())
     }
 
-    fn memos(&mut self, game_id: i64) -> Vec<(String, u8)> {
+    fn memos(&mut self, game_id: i64) -> Vec<String> {
         let library = self.library_entity();
         let memos = library.update(&mut self.cx, |library, cx| library.memos(game_id, cx));
         let memos = memos.unwrap().into_iter();
-        memos.map(|memo| (memo.text, memo.progress)).collect()
+        memos.map(|memo| memo.text).collect()
     }
 
     fn only_game(&mut self) -> Game {
@@ -170,7 +172,7 @@ async fn adds_a_game_and_requires_a_title(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn records_status_progress_memo_and_session(cx: &mut TestAppContext) {
+async fn records_status_memo_and_session(cx: &mut TestAppContext) {
     let mut ui = Ui::open(cx, &["A"]).await;
     ui.click("game-1");
     ui.click("game-status");
@@ -186,15 +188,10 @@ async fn records_status_progress_memo_and_session(cx: &mut TestAppContext) {
     assert_eq!(ui.only_game().rating.value(), 4.5);
 
     // 中央をクリックすると、およそ半分になる。
-    ui.click("progress");
-    let progress = ui.only_game().progress;
-    assert!((49..=51).contains(&progress), "進捗は{progress}%");
-    ui.press("pageup");
-    assert_eq!(ui.only_game().progress, progress + 10);
 
     ui.type_into("memo", "第3章まで");
     ui.click("save-memo");
-    assert_eq!(ui.memos(1), [("第3章まで".to_owned(), progress + 10)]);
+    assert_eq!(ui.memos(1), ["第3章まで"]);
 
     ui.click("add-session");
     ui.type_into("form-hours", "x");
@@ -214,7 +211,7 @@ async fn deleted_records_can_be_restored(cx: &mut TestAppContext) {
     library.update(&mut ui.cx, |library, cx| {
         library.prepare(cx, |store| {
             store.add_manual_session(1, &played(now() - 7200, 3600, "ボス戦"))?;
-            store.add_progress_log(1, 30, "第2章")
+            store.add_memo(1, now(), "第2章")
         });
     });
     ui.click("game-1");
@@ -225,7 +222,7 @@ async fn deleted_records_can_be_restored(cx: &mut TestAppContext) {
 
     ui.click("delete-log-1");
     ui.click("toast-action-1");
-    assert_eq!(ui.memos(1), [("第2章".to_owned(), 30)]);
+    assert_eq!(ui.memos(1), ["第2章"]);
 }
 
 #[gpui::test]
@@ -295,7 +292,11 @@ async fn refreshing_adds_installed_games_but_not_deleted_ones(cx: &mut TestAppCo
     let library = ui.library_entity();
     let refresh = |ui: &mut Ui| {
         library.update(&mut ui.cx, |library, cx| {
-            library.apply_steam(&found, &plays, cx);
+            let record = Record {
+                plays: plays.to_vec(),
+                ..Default::default()
+            };
+            library.apply_steam(&found, &record, cx);
         });
         ui.library(|library| library.games().len())
     };
@@ -517,4 +518,35 @@ async fn dropping_an_exe_opens_a_filled_form(cx: &mut TestAppContext) {
     ui.type_into("form-exe", "");
     ui.press("backspace enter");
     assert_eq!(ui.only_game().title, "Celeste");
+}
+
+#[gpui::test]
+async fn resting_on_a_cover_shows_its_details(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, &["ゲームA", "ゲームB"]).await;
+    let none = Modifiers::default();
+    let hover = |ui: &mut Ui, id: &str| {
+        let center = ui.bounds(id).unwrap().center();
+        ui.cx.simulate_mouse_move(center, None, none);
+        ui.cx.run_until_parked();
+    };
+    let wait = |ui: &mut Ui, ms| {
+        ui.cx.executor().advance_clock(Duration::from_millis(ms));
+        ui.cx.run_until_parked();
+    };
+    hover(&mut ui, "game-1");
+    wait(&mut ui, 200);
+    assert!(!ui.exists("peek"), "通り過ぎただけでは出さない");
+    wait(&mut ui, 500);
+    let (cover, peek) = (ui.bounds("game-1").unwrap(), ui.bounds("peek").unwrap());
+    assert!(peek.left() >= cover.right(), "カバーに重ねない");
+    hover(&mut ui, "search");
+    assert!(!ui.exists("peek"));
+
+    hover(&mut ui, "game-2");
+    wait(&mut ui, 700);
+    assert!(ui.exists("peek"));
+    ui.click("game-2");
+    assert!(!ui.exists("peek"), "開いたら消える");
+    wait(&mut ui, 2000);
+    assert!(!ui.exists("peek"));
 }

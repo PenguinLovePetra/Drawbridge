@@ -1,19 +1,21 @@
 //! 1年分の記録を、1日1枚のタイルで並べたもの。長く遊んだ日ほど濃い。
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use chrono::{Datelike as _, Days, Local, NaiveDate};
 use gpui::{
     App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, point,
-    prelude::FluentBuilder as _, px, size,
+    SpringConfig, SpringState, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    fill, point, prelude::FluentBuilder as _, px, size,
 };
 
+use super::motion::{ease_out, pop_spring};
+use super::{Anchor, TestId as _, h_flex, v_flex};
 use crate::domain::{LEVELS, format_duration, play_level};
-use crate::ui::components::motion::ease_out;
-use crate::ui::components::{Anchor, TestId as _, h_flex, v_flex};
 use crate::ui::theme::{TextRamp as _, theme};
 
 /// 段階ごとの、アクセントカラーの濃さ。
@@ -27,6 +29,8 @@ const MONTHS_HEIGHT: f32 = 20.;
 /// 左の列から順に現れるときの、1枚分と、最後の列までの遅れ（秒）。
 const APPEAR: f32 = 0.32;
 const SWEEP: f32 = 0.5;
+/// 選んでいる日の、浮いたままの高さ。
+const SELECTED: f32 = 0.5;
 
 /// 日が選ばれた。
 pub struct DayPicked(pub NaiveDate);
@@ -43,6 +47,50 @@ pub struct HeatMap {
     area: Anchor,
     focus: FocusHandle,
     appeared: Instant,
+    swell: Rc<RefCell<Swell>>,
+}
+
+/// 浮き上がっているタイルの、いまのふくらみ。0が平ら、1がマウスを乗せたとき。
+#[derive(Default)]
+struct Swell {
+    tiles: BTreeMap<NaiveDate, SpringState>,
+    /// 動いている間だけ、前に進めた時刻を覚える。
+    updated_at: Option<Instant>,
+}
+
+impl Swell {
+    /// 時間を進めて、まだ動いているかを返す。`raised` は、浮かせる日とその高さ。
+    fn advance(
+        &mut self,
+        raised: &[(NaiveDate, f32)],
+        spring: SpringConfig,
+        now: Instant,
+        still: bool,
+    ) -> bool {
+        for &(day, _) in raised {
+            self.tiles.entry(day).or_default();
+        }
+        let elapsed = self
+            .updated_at
+            .map_or(0., |before| now.duration_since(before).as_secs_f32());
+        let mut moving = false;
+        self.tiles.retain(|day, tile| {
+            let target = raised.iter().find(|(raised, _)| raised == day);
+            let target = target.map_or(0., |&(_, height)| height);
+            *tile = spring.step(*tile, target, elapsed);
+            if still || spring.is_settled(*tile, target, 0.01) {
+                *tile = SpringState {
+                    position: target,
+                    velocity: 0.,
+                };
+                return target > 0.;
+            }
+            moving = true;
+            true
+        });
+        self.updated_at = moving.then_some(now);
+        moving
+    }
 }
 
 impl EventEmitter<DayPicked> for HeatMap {}
@@ -120,6 +168,7 @@ impl HeatMap {
             area: Anchor::default(),
             focus: cx.focus_handle().tab_stop(true),
             appeared: Instant::now(),
+            swell: Rc::default(),
         }
     }
 
@@ -234,12 +283,21 @@ impl HeatMap {
         let theme = theme(cx);
         let (start, end) = self.range;
         let colors = HeatMap::colors(cx);
-        // 面の色を下に敷いて、薄い色が影やほかの色と混ざらないようにする。
-        let (card, frame) = (theme.card, theme.text);
+        let card = theme.card;
+        let shade = theme.shade();
+        let spring = pop_spring(cx);
         let gap = (layout.pitch * 0.18).round().max(2.);
         let radius = px((theme.radius.small * 0.5).min(layout.pitch * 0.25));
         let days = self.days.clone();
-        let (hovered, selected, appeared) = (self.hovered, self.selected, self.appeared);
+        // 選んでいる日も、少し浮いたままにして見分ける。
+        let mut raised: Vec<(NaiveDate, f32)> =
+            self.hovered.map(|day| (day, 1.)).into_iter().collect();
+        raised.extend(
+            self.selected
+                .filter(|&day| self.hovered != Some(day))
+                .map(|day| (day, SELECTED)),
+        );
+        let (swell, appeared) = (self.swell.clone(), self.appeared);
         canvas(
             |_, _, _| {},
             move |area, _, window, cx| {
@@ -250,6 +308,14 @@ impl HeatMap {
                 if elapsed < SWEEP + APPEAR {
                     window.request_animation_frame();
                 }
+                let still = cx.reduce_motion();
+                let mut swell = swell.borrow_mut();
+                if swell.advance(&raised, spring, Instant::now(), still) {
+                    window.request_animation_frame();
+                }
+                // 浮いたタイルは隣に重なるので、後からまとめて描く。
+                let mut floating = Vec::new();
+                let side = layout.pitch - gap;
                 for column in 0..layout.weeks {
                     let delay = SWEEP * column as f32 / layout.weeks as f32;
                     let t = ease_out(((elapsed - delay) / APPEAR).clamp(0., 1.));
@@ -266,18 +332,24 @@ impl HeatMap {
                             px(LABELS + column as f32 * layout.pitch),
                             px(MONTHS_HEIGHT + row as f32 * layout.pitch),
                         );
-                        let side = layout.pitch - gap;
                         let tile = Bounds::new(area.origin + corner, size(px(side), px(side)));
                         let tile = tile.inset(px(side * 0.4 * (1. - t)));
-                        if selected == Some(day) || hovered == Some(day) {
-                            let edge = fill(tile.dilate(px(2.)), frame);
-                            window.paint_quad(edge.corner_radii(radius + px(2.)));
-                            let inner = fill(tile.dilate(px(0.5)), card);
-                            window.paint_quad(inner.corner_radii(radius));
-                        }
                         let color = colors[level];
-                        window.paint_quad(fill(tile, color.opacity(t)).corner_radii(radius));
+                        match swell.tiles.get(&day) {
+                            Some(lifted) => floating.push((lifted.position, tile, color)),
+                            None => {
+                                window.paint_quad(fill(tile, color.opacity(t)).corner_radii(radius))
+                            }
+                        }
                     }
+                }
+                floating.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (height, tile, color) in floating {
+                    let tile = tile.dilate(px(side * 0.32 * height));
+                    let radius = radius * (1. + 0.6 * height.max(0.));
+                    window.paint_drop_shadows(tile, radius.into(), &shade.at(10. * height.max(0.)));
+                    // 薄い色でも、下の影や隣のタイルが透けないようにする。
+                    window.paint_quad(fill(tile, card.blend(color)).corner_radii(radius));
                 }
             },
         )
@@ -388,6 +460,27 @@ mod tests {
             }
             assert_eq!(layout.date_at(0., 40.), None);
         }
+    }
+
+    #[test]
+    fn tiles_swell_under_the_pointer_and_settle_back() {
+        let start = Instant::now();
+        let after = |ms| start + std::time::Duration::from_millis(ms);
+        let spring = SpringConfig::new(520., 20., 1.);
+        let (first, second) = (date(2026, 1, 1), date(2026, 1, 2));
+        let mut swell = Swell::default();
+        assert!(swell.advance(&[(first, 1.)], spring, start, false));
+        assert_eq!(swell.tiles[&first].position, 0., "触れた瞬間には飛ばない");
+        assert!(swell.advance(&[(first, 1.)], spring, after(60), false));
+        assert!(swell.tiles[&first].position > 0.3);
+        assert!(!swell.advance(&[(first, 1.)], spring, after(3000), false));
+        // 隣へ移ると、前のタイルは戻りきってから消える。
+        assert!(swell.advance(&[(second, 1.)], spring, after(9000), false));
+        assert_eq!(swell.tiles[&first].position, 1.);
+        assert!(!swell.advance(&[(second, 1.)], spring, after(12000), false));
+        assert_eq!(swell.tiles.keys().collect::<Vec<_>>(), [&second]);
+        assert!(!swell.advance(&[], spring, after(12010), true));
+        assert!(swell.tiles.is_empty());
     }
 
     #[test]

@@ -13,11 +13,12 @@ use sysinfo::System;
 use super::check::{GameField, Rejected, SessionField, check_game, check_session};
 use super::tracker::{self, Event, Tracker};
 use crate::data::processes::{self, Process};
+use crate::data::steam::Record;
 use crate::data::store::{self, Store};
 use crate::data::{launch, steam};
 use crate::domain::{
-    Activity, Game, GameInput, Play, ProgressLog, Session, SessionInput, Settings, Stars, Status,
-    SteamChoice, SteamChoices, SteamGame, choices, day_of, now,
+    Activity, Game, GameInput, Memo, Session, SessionInput, Settings, Stars, Status, SteamChoice,
+    SteamChoices, SteamGame, choices, day_of, now,
 };
 
 /// Steamから取り込むとき、同時に変換するカバー画像の数。
@@ -192,10 +193,6 @@ impl Library {
         self.edit(cx, |store| store.set_status(id, status));
     }
 
-    pub fn set_progress(&mut self, id: i64, progress: u8, cx: &mut Context<Self>) {
-        self.edit(cx, |store| store.set_progress(id, progress));
-    }
-
     pub fn set_rating(&mut self, id: i64, rating: Stars, cx: &mut Context<Self>) {
         self.edit(cx, |store| store.set_rating(id, rating));
     }
@@ -236,7 +233,7 @@ impl Library {
         }
     }
 
-    // ---- プレイ記録と進捗メモ ----
+    // ---- プレイ記録とメモ ----
 
     /// 新しい順。
     pub fn sessions(&self, game_id: i64, cx: &mut Context<Self>) -> Option<Vec<Session>> {
@@ -269,30 +266,25 @@ impl Library {
     }
 
     /// 新しい順。
-    pub fn memos(&self, game_id: i64, cx: &mut Context<Self>) -> Option<Vec<ProgressLog>> {
-        self.read(cx, |store| store.progress_logs(game_id))
+    pub fn memos(&self, game_id: i64, cx: &mut Context<Self>) -> Option<Vec<Memo>> {
+        self.read(cx, |store| store.memos(game_id))
     }
 
-    /// いまの進捗と一緒に残す。保存できたら `true`。
-    pub fn add_memo(
-        &mut self,
-        game_id: i64,
-        progress: u8,
-        text: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.edit(cx, |store| store.add_progress_log(game_id, progress, text))
+    /// 保存できたら `true`。
+    pub fn add_memo(&mut self, game_id: i64, text: &str, cx: &mut Context<Self>) -> bool {
+        self.edit(cx, |store| store.add_memo(game_id, now(), text))
             .is_some()
     }
 
     /// 削除できたら `true`。
     pub fn delete_memo(&mut self, id: i64, cx: &mut Context<Self>) -> bool {
-        self.edit(cx, |store| store.delete_progress_log(id))
-            .is_some()
+        self.edit(cx, |store| store.delete_memo(id)).is_some()
     }
 
-    pub fn restore_memo(&mut self, game_id: i64, memo: &ProgressLog, cx: &mut Context<Self>) {
-        self.edit(cx, |store| store.restore_progress_log(game_id, memo));
+    pub fn restore_memo(&mut self, game_id: i64, memo: &Memo, cx: &mut Context<Self>) {
+        self.edit(cx, |store| {
+            store.add_memo(game_id, memo.created_at, &memo.text)
+        });
     }
 
     /// Steamの実績を解除した日。実績のないゲームも多いので、読めなければ空にする。
@@ -327,7 +319,7 @@ impl Library {
                 library.refreshing = false;
                 cx.notify();
                 if let Some((found, record)) = library.report(found, cx) {
-                    library.apply_steam(&found.games, &record.plays, cx);
+                    library.apply_steam(&found.games, &record, cx);
                 }
             })
             .ok();
@@ -335,7 +327,7 @@ impl Library {
         .detach();
     }
 
-    pub fn apply_steam(&mut self, found: &[SteamGame], plays: &[Play], cx: &mut Context<Self>) {
+    pub fn apply_steam(&mut self, found: &[SteamGame], record: &Record, cx: &mut Context<Self>) {
         let updated = self.edit(cx, |store| {
             found.iter().try_fold(0, |count, game| {
                 let (seconds, last) = (game.played_seconds, game.last_played);
@@ -348,7 +340,10 @@ impl Library {
         let mut new = self.steam_choices(found);
         new.retain(|choice| choice.chosen);
         let added = self.import_steam(&new, cx);
-        let plays = self.edit(cx, |store| store.import_plays(plays));
+        let plays = self.edit(cx, |store| {
+            sync_achievements(store, record)?;
+            store.import_plays(&record.plays)
+        });
         self.find_new_installs(cx);
         cx.emit(LibraryEvent::Refreshed {
             added,
@@ -389,6 +384,7 @@ impl Library {
                     for (&appid, time) in &record.playtimes {
                         store.sync_steam_time(appid, time.minutes * 60, time.last_played)?;
                     }
+                    sync_achievements(store, &record)?;
                     store.import_plays(&record.plays)
                 });
                 if let Some(added) = added.filter(|&added| added > 0) {
@@ -574,6 +570,11 @@ impl Library {
             }
         }
     }
+}
+
+fn sync_achievements(store: &Store, record: &Record) -> Result<()> {
+    let mut found = record.achievements.iter();
+    found.try_for_each(|(&appid, &counts)| store.sync_achievements(appid, counts))
 }
 
 #[cfg(test)]

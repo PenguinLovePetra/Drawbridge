@@ -77,6 +77,14 @@ impl Stars {
     }
 }
 
+/// Steamの実績を、いくつ解除したか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Achievements {
+    pub unlocked: u32,
+    /// 0にはならない。
+    pub total: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Game {
     pub id: i64,
@@ -88,7 +96,8 @@ pub struct Game {
     pub steam_appid: Option<u32>,
     pub cover_path: Option<PathBuf>,
     pub status: Status,
-    pub progress: u8,
+    /// 実績のないゲームや、Steamがまだ数えていないゲームでは `None`。
+    pub achievements: Option<Achievements>,
     pub rating: Stars,
     pub added_at: i64,
     /// 取り込み前のプレイ時間と、記録した全セッションの合計。
@@ -109,7 +118,7 @@ pub enum SortKey {
     RecentlyPlayed,
     Title,
     PlayTime,
-    Progress,
+    Achievements,
     Rating,
     Added,
     Manual,
@@ -120,7 +129,7 @@ impl SortKey {
         SortKey::RecentlyPlayed,
         SortKey::Title,
         SortKey::PlayTime,
-        SortKey::Progress,
+        SortKey::Achievements,
         SortKey::Rating,
         SortKey::Added,
         SortKey::Manual,
@@ -132,7 +141,7 @@ impl SortKey {
             SortKey::RecentlyPlayed => "recent",
             SortKey::Title => "title",
             SortKey::PlayTime => "time",
-            SortKey::Progress => "progress",
+            SortKey::Achievements => "achievements",
             SortKey::Rating => "rating",
             SortKey::Added => "added",
             SortKey::Manual => "manual",
@@ -148,7 +157,7 @@ impl SortKey {
             SortKey::RecentlyPlayed => "最近遊んだ順",
             SortKey::Title => "タイトル順",
             SortKey::PlayTime => "プレイ時間順",
-            SortKey::Progress => "進捗順",
+            SortKey::Achievements => "実績順",
             SortKey::Rating => "評価順",
             SortKey::Added => "追加が新しい順",
             SortKey::Manual => "自分で並べた順",
@@ -187,12 +196,22 @@ pub fn visible_games(
     result.sort_by(|&a, &b| {
         let (a, b) = (&games[a], &games[b]);
         let by_title = || a.title.to_lowercase().cmp(&b.title.to_lowercase());
+        // 割合で比べる。実績のないゲームは最後。
+        let by_achievements = || match (a.achievements, b.achievements) {
+            (Some(a), Some(b)) => {
+                let share = |of: Achievements, other: Achievements| {
+                    u64::from(of.unlocked) * u64::from(other.total)
+                };
+                share(b, a).cmp(&share(a, b))
+            }
+            (a, b) => b.is_some().cmp(&a.is_some()),
+        };
         let by_added = || b.added_at.cmp(&a.added_at).then_with(|| b.id.cmp(&a.id));
         match sort {
             SortKey::RecentlyPlayed => b.last_played.cmp(&a.last_played).then_with(by_title),
             SortKey::Title => by_title(),
             SortKey::PlayTime => b.total_seconds.cmp(&a.total_seconds).then_with(by_title),
-            SortKey::Progress => b.progress.cmp(&a.progress).then_with(by_title),
+            SortKey::Achievements => by_achievements().then_with(by_title),
             SortKey::Rating => b.rating.cmp(&a.rating).then_with(by_title),
             SortKey::Added => by_added(),
             SortKey::Manual => a.position.cmp(&b.position).then_with(by_added),
@@ -229,7 +248,7 @@ mod tests {
             steam_appid: None,
             cover_path: None,
             status,
-            progress: 0,
+            achievements: None,
             rating: Stars::default(),
             added_at: id,
             total_seconds: total,
@@ -264,6 +283,17 @@ mod tests {
             visible_games(&games, None, "", SortKey::Title, true),
             [0, 2, 1]
         );
+    }
+
+    #[test]
+    fn achievements_are_compared_by_share() {
+        let mut games: Vec<Game> = (1..=3)
+            .map(|id| game(id, "A", Status::Backlog, 0, None))
+            .collect();
+        let of = |unlocked, total| Some(Achievements { unlocked, total });
+        (games[0].achievements, games[2].achievements) = (of(20, 50), of(9, 10));
+        let order = visible_games(&games, None, "", SortKey::Achievements, false);
+        assert_eq!(order, [2, 0, 1]);
     }
 
     #[test]

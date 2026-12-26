@@ -3,6 +3,7 @@
 mod button;
 mod calendar;
 mod choice;
+pub mod heatmap;
 mod input;
 pub mod layers;
 mod lively;
@@ -10,24 +11,24 @@ mod menu;
 pub mod motion;
 mod page;
 pub mod palette;
+mod peek;
 mod rating;
 mod scroll;
 mod select;
-mod slider;
 mod toast;
 
 pub use button::{Button, ButtonKind};
-pub use calendar::{Turn, date_button};
+pub use calendar::{Days, Turn, date_button, hover_day};
 pub use choice::{Segment, check_mark, segmented, setting_row};
 pub use input::{InputEvent, TextInput};
 pub use layers::{Form, Layers};
 pub use lively::lively;
 pub use menu::MenuItem;
 pub use page::{PAGE_GAP, PAGE_TOP, page, page_header};
+pub use peek::Peek;
 pub use rating::{Rating, stars};
 pub use scroll::{Scroll, scroll_area, scrollbar};
 pub use select::Select;
-pub use slider::{Slider, SliderEvent};
 pub use toast::{Severity, Toast};
 
 use std::cell::{Cell, RefCell};
@@ -133,25 +134,6 @@ fn mark(mark: Mark, cx: &App) -> AnyElement {
             .child(round(8.).bg(accent))
             .into_any_element(),
     }
-}
-
-/// 値を示すだけの棒。
-pub fn progress_bar(percent: u8, cx: &App) -> Div {
-    let theme = theme(cx);
-    div()
-        .h(px(4.))
-        .w_full()
-        .rounded(px(theme.radius.pill))
-        .bg(theme.groove)
-        .when(percent > 0, |this| {
-            this.child(
-                div()
-                    .h_full()
-                    .w(gpui::relative(f32::from(percent) / 100.))
-                    .rounded(px(theme.radius.pill))
-                    .bg(theme.mark),
-            )
-        })
 }
 
 /// 浮いた面。輪郭、影、角の飾りはスタイルで決まるので、面を作るときは必ずこれを使う。

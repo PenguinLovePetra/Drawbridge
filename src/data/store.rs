@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::domain::{
-    Game, GameInput, MIN_SESSION, Play, ProgressLog, Session, SessionInput, Stars, Status,
+    Achievements, Game, GameInput, MIN_SESSION, Memo, Play, Session, SessionInput, Stars, Status,
     SteamGame, now,
 };
 
@@ -66,6 +66,11 @@ const MIGRATIONS: &[&str] = &[
     // 評価を、星の数から、星半分の数に変える。
     "
     UPDATE games SET rating = rating * 2;
+",
+    // 進捗率 (games.progress と progress_logs.progress) は、この版から使わない。値は残しておく。
+    "
+    ALTER TABLE games ADD COLUMN achievements INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN achievements_total INTEGER NOT NULL DEFAULT 0;
 ",
 ];
 
@@ -133,10 +138,10 @@ impl Store {
     pub fn games(&self) -> Result<Vec<Game>> {
         let mut statement = self.conn.prepare_cached(
             "SELECT g.id, g.title, g.exe_path, g.install_dir, g.launch_args, g.steam_appid,
-                    g.cover_path, g.status, g.progress, g.rating, g.added_at,
+                    g.cover_path, g.status, g.rating, g.added_at,
                     g.base_seconds + COALESCE(SUM(s.seconds), 0),
                     NULLIF(MAX(COALESCE(MAX(s.ended_at), 0), COALESCE(g.base_last_played, 0)), 0),
-                    g.position
+                    g.position, g.achievements, g.achievements_total
              FROM games g LEFT JOIN sessions s ON s.game_id = g.id
              GROUP BY g.id",
         )?;
@@ -313,10 +318,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_progress(&self, id: i64, progress: u8) -> Result<()> {
+    /// Steamの実績の数を写す。すべて解除したところで、ステータスを「コンプリート」にする。
+    /// その後で自分で変えたステータスは、そのままにする。
+    pub fn sync_achievements(&self, appid: u32, found: Achievements) -> Result<()> {
         self.conn.execute(
-            "UPDATE games SET progress = ?2 WHERE id = ?1",
-            params![id, progress.min(100)],
+            "UPDATE games
+             SET achievements = ?2, achievements_total = ?3,
+                 status = CASE WHEN ?2 >= ?3 THEN ?4 ELSE status END
+             WHERE steam_appid = ?1 AND (achievements <> ?2 OR achievements_total <> ?3)",
+            params![appid, found.unlocked, found.total, Status::Completed.key()],
         )?;
         Ok(())
     }
@@ -509,44 +519,33 @@ impl Store {
         Ok(())
     }
 
-    pub fn progress_logs(&self, game_id: i64) -> Result<Vec<ProgressLog>> {
+    pub fn memos(&self, game_id: i64) -> Result<Vec<Memo>> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT id, created_at, progress, text FROM progress_logs
+            "SELECT id, created_at, text FROM progress_logs
              WHERE game_id = ?1 ORDER BY created_at DESC, id DESC",
         )?;
-        let logs = statement
+        let memos = statement
             .query_map([game_id], |row| {
-                Ok(ProgressLog {
+                Ok(Memo {
                     id: row.get(0)?,
                     created_at: row.get(1)?,
-                    progress: row.get(2)?,
-                    text: row.get(3)?,
+                    text: row.get(2)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        Ok(logs)
+        Ok(memos)
     }
 
-    pub fn add_progress_log(&self, game_id: i64, progress: u8, text: &str) -> Result<()> {
+    pub fn add_memo(&self, game_id: i64, created_at: i64, text: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO progress_logs (game_id, created_at, progress, text)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![game_id, now(), progress, text],
+             VALUES (?1, ?2, 0, ?3)",
+            params![game_id, created_at, text],
         )?;
         Ok(())
     }
 
-    /// 削除したメモを元に戻す。
-    pub fn restore_progress_log(&self, game_id: i64, log: &ProgressLog) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO progress_logs (game_id, created_at, progress, text)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![game_id, log.created_at, log.progress, log.text],
-        )?;
-        Ok(())
-    }
-
-    pub fn delete_progress_log(&self, id: i64) -> Result<()> {
+    pub fn delete_memo(&self, id: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM progress_logs WHERE id = ?1", [id])?;
         Ok(())
@@ -607,12 +606,16 @@ fn read_game(row: &Row) -> rusqlite::Result<Game> {
         steam_appid: row.get(5)?,
         cover_path: path(6)?,
         status: Status::from_key(&row.get::<_, String>(7)?),
-        progress: row.get(8)?,
-        rating: Stars::from_halves(row.get(9)?),
-        added_at: row.get(10)?,
-        total_seconds: row.get(11)?,
-        last_played: row.get(12)?,
-        position: row.get(13)?,
+        rating: Stars::from_halves(row.get(8)?),
+        added_at: row.get(9)?,
+        total_seconds: row.get(10)?,
+        last_played: row.get(11)?,
+        position: row.get(12)?,
+        achievements: Some(Achievements {
+            unlocked: row.get(13)?,
+            total: row.get(14)?,
+        })
+        .filter(|found| found.total > 0),
     })
 }
 
@@ -827,6 +830,37 @@ pub mod tests {
     }
 
     #[test]
+    fn unlocking_everything_completes_the_game_once() {
+        let store = TestStore::new();
+        let steam = SteamGame {
+            appid: 10,
+            title: "A".into(),
+            install_dir: None,
+            cover: None,
+            played_seconds: 60,
+            last_played: None,
+        };
+        let id = store.import_steam_game(&steam).unwrap().unwrap();
+        let sync = |unlocked, total| {
+            let found = Achievements { unlocked, total };
+            store.sync_achievements(10, found).unwrap();
+            store.games().unwrap().remove(0)
+        };
+        assert_eq!(store.games().unwrap()[0].achievements, None);
+        let game = sync(4, 5);
+        assert_eq!(game.achievements.unwrap().unlocked, 4);
+        assert_eq!(game.status, Status::Paused);
+        assert_eq!(sync(5, 5).status, Status::Completed);
+        store.set_status(id, Status::Playing).unwrap();
+        assert_eq!(
+            sync(5, 5).status,
+            Status::Playing,
+            "自分で変えたら、そのまま"
+        );
+        assert_eq!(sync(5, 8).status, Status::Playing, "DLCで増えることがある");
+    }
+
+    #[test]
     fn a_played_game_that_is_not_installed_is_paused() {
         let store = TestStore::new();
         let mut steam = SteamGame {
@@ -860,19 +894,20 @@ pub mod tests {
         store
             .add_manual_session(id, &played(100, 120, "memo"))
             .unwrap();
-        store.add_progress_log(id, 30, "第1章").unwrap();
+        store.add_memo(id, 50, "第1章").unwrap();
         let session = store.sessions(id).unwrap().remove(0);
-        let log = store.progress_logs(id).unwrap().remove(0);
+        let memo = store.memos(id).unwrap().remove(0);
         store.delete_session(session.id).unwrap();
-        store.delete_progress_log(log.id).unwrap();
+        store.delete_memo(memo.id).unwrap();
         assert_eq!(store.games().unwrap()[0].total_seconds, 0);
 
         store.restore_session(id, &session).unwrap();
-        store.restore_progress_log(id, &log).unwrap();
+        store.add_memo(id, memo.created_at, &memo.text).unwrap();
         let restored = store.sessions(id).unwrap().remove(0);
         assert_eq!((restored.started_at, restored.ended_at), (100, 220));
         assert_eq!((restored.manual, restored.memo.as_str()), (true, "memo"));
-        assert_eq!(store.progress_logs(id).unwrap()[0].text, "第1章");
+        let restored = store.memos(id).unwrap().remove(0);
+        assert_eq!((restored.created_at, &*restored.text), (50, "第1章"));
     }
 
     #[test]
@@ -885,6 +920,8 @@ pub mod tests {
                  ALTER TABLE sessions DROP COLUMN from_steam;
                  ALTER TABLE games DROP COLUMN steam_log_until;
                  ALTER TABLE games DROP COLUMN position;
+                 ALTER TABLE games DROP COLUMN achievements;
+                 ALTER TABLE games DROP COLUMN achievements_total;
                  UPDATE games SET rating = 4;
                  PRAGMA user_version = 1;",
             )
@@ -917,18 +954,18 @@ pub mod tests {
     fn data_survives_reopening_and_delete_cascades() {
         let mut test = TestStore::new();
         let id = test.add_game(&input("A")).unwrap();
-        test.set_progress(id, 40).unwrap();
-        test.add_progress_log(id, 40, "第2章").unwrap();
+        test.set_status(id, Status::Cleared).unwrap();
+        test.add_memo(id, 1, "第2章").unwrap();
         test.add_manual_session(id, &played(1, 60, "")).unwrap();
         assert!(Store::open(&test.dir).is_err(), "二重に開けてはいけない");
         test.store = None;
         test.store = Some(Store::open(&test.dir).unwrap());
 
-        assert_eq!(test.games().unwrap()[0].progress, 40);
-        assert_eq!(test.progress_logs(id).unwrap()[0].text, "第2章");
+        assert_eq!(test.games().unwrap()[0].status, Status::Cleared);
+        assert_eq!(test.memos(id).unwrap()[0].text, "第2章");
         test.delete_game(id).unwrap();
         assert!(test.sessions(id).unwrap().is_empty());
-        assert!(test.progress_logs(id).unwrap().is_empty());
+        assert!(test.memos(id).unwrap().is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use gpui::{
     Animation, AnimationElement, AnimationExt as _, App, Bounds, Div, ElementId, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
     Size, SpringAnimation, SpringConfig, SpringState, Styled, Window, canvas, div, fill, point,
-    prelude::FluentBuilder as _, px, size,
+    prelude::FluentBuilder as _, px, size, transparent_black,
 };
 
 use super::{Anchor, h_flex};
@@ -40,7 +40,11 @@ pub fn glide_spring(cx: &App) -> SpringConfig {
 }
 
 pub fn pop(cx: &App) -> SpringAnimation {
-    SpringAnimation::new(tuned(POP, cx))
+    SpringAnimation::new(pop_spring(cx))
+}
+
+pub fn pop_spring(cx: &App) -> SpringConfig {
+    tuned(POP, cx)
 }
 
 /// 最初に速く、止まるときはゆっくり。
@@ -78,16 +82,21 @@ pub fn rise<E: Styled + IntoElement + 'static>(
 #[derive(IntoElement)]
 pub struct Glider {
     id: ElementId,
-    target: Option<Anchor>,
+    target: Option<Target>,
     color: Hsla,
     shape: Shape,
+    radius: Option<f32>,
 }
+
+/// 親の場所から、行き先の場所を求める。
+type Target = Box<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Fill,
     Raised,
     Line,
+    Ring,
 }
 
 /// 左、上、幅、高さ。
@@ -103,12 +112,37 @@ struct Gliding {
 
 impl Glider {
     pub fn new(id: impl Into<ElementId>, target: Option<Anchor>, color: Hsla) -> Glider {
+        let target = target.map(|target| -> Target { Box::new(move |_| target.bounds()) });
         Glider {
             id: id.into(),
             target,
             color,
             shape: Shape::Fill,
+            radius: None,
         }
+    }
+
+    /// 項目ではなく、親の中の決まった場所へ滑る。
+    pub fn to(
+        id: impl Into<ElementId>,
+        target: impl Fn(Bounds<Pixels>) -> Bounds<Pixels> + 'static,
+        color: Hsla,
+    ) -> Glider {
+        Glider {
+            target: Some(Box::new(target)),
+            ..Glider::new(id, None, color)
+        }
+    }
+
+    pub fn rounded(mut self, radius: f32) -> Glider {
+        self.radius = Some(radius);
+        self
+    }
+
+    /// 塗らずに、縁だけを描く。項目より後に置く。
+    pub fn ring(mut self) -> Glider {
+        self.shape = Shape::Ring;
+        self
     }
 
     /// 溝から浮いたつまみにする。
@@ -162,7 +196,7 @@ impl RenderOnce for Glider {
         let radius = match line {
             Some(line) if line.rounded => px(line.width / 2.),
             Some(_) => px(0.),
-            None => px(theme.radius.control),
+            None => px(self.radius.unwrap_or(theme.radius.control)),
         };
         let spring = tuned(GLIDE, cx);
         let color = self.color;
@@ -170,7 +204,7 @@ impl RenderOnce for Glider {
             |_, _, _| {},
             move |area, _, window, cx| {
                 // 項目の場所はこの直前の配置で決まっているので、1フレームも遅れない。
-                let Some(target) = self.target.map(|target| target.bounds()) else {
+                let Some(target) = self.target.as_ref().map(|target| target(area)) else {
                     state.update(cx, |state, _| *state = None);
                     return;
                 };
@@ -216,7 +250,12 @@ impl RenderOnce for Glider {
                 if let Some(shadow) = &shadow {
                     window.paint_drop_shadows(bounds, radius.into(), shadow);
                 }
-                window.paint_quad(fill(bounds, color).corner_radii(radius));
+                let mut face = fill(bounds, color).corner_radii(radius);
+                if self.shape == Shape::Ring {
+                    face = face.border_widths(px(2.)).border_color(color);
+                    face.background = transparent_black().into();
+                }
+                window.paint_quad(face);
                 if moving {
                     window.request_animation_frame();
                 }
