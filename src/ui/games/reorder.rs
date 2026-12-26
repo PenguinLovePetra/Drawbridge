@@ -8,11 +8,11 @@ use gpui::{
     Window, div, px,
 };
 
-use super::{GamesPage, cover, grid, table};
+use super::{GamesPage, cover, table};
 use crate::domain::{Game, ListView, SortKey, merge_order, visible_games};
 use crate::ui::components::layers::show_toast;
 use crate::ui::components::motion::glide;
-use crate::ui::components::{PAGE_TOP, Severity, Toast, h_flex, surface};
+use crate::ui::components::{PAGE_TOP, Severity, TILE_PADDING, Tile, Toast, h_flex, surface};
 use crate::ui::theme::theme;
 
 /// 一覧の端へ近づけたときに、スクロールが始まる幅と、一番速いときの1秒あたりの量。
@@ -85,7 +85,7 @@ impl GamesPage {
         let x = (pointer.x - area.left()).as_f32();
         let y = (pointer.y - area.top()).as_f32() + self.scroll.scrolled();
         let ix = match self.mode {
-            ListView::Grid => grid::Tile::fit(window).slot_at(x, y),
+            ListView::Grid => Tile::fit(window).slot_at(x, y),
             ListView::Table => (y / table::ROW_HEIGHT).max(0.) as usize,
         };
         if let Some(reorder) = &mut self.reorder {
@@ -228,7 +228,7 @@ impl Render for Preview {
         let theme = theme(cx);
         let element: AnyElement = match self.shape {
             Shape::Cover { width, height } => div()
-                .p(px(grid::PADDING))
+                .p(px(TILE_PADDING))
                 .child(
                     div()
                         .w(px(width))

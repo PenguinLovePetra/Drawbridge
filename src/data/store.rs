@@ -1,5 +1,8 @@
 //! SQLiteへの保存。
 
+mod anime;
+mod riot;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -8,8 +11,8 @@ use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::domain::{
-    Achievements, Game, GameInput, MIN_SESSION, Memo, Play, Session, SessionInput, Stars, Status,
-    SteamGame, now,
+    Achievements, Game, GameInput, MIN_SESSION, Memo, Play, RiotTitle, Session, SessionInput,
+    Stars, Status, SteamGame, Subject, now,
 };
 
 /// `user_version` が n のDBには n 番目以降だけを適用する。公開後は既存の要素を書き換えず追記する。
@@ -71,6 +74,45 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE games ADD COLUMN achievements INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE games ADD COLUMN achievements_total INTEGER NOT NULL DEFAULT 0;
+",
+    // riot_matches: もう取り込んだ対戦。履歴から消しても、また取り込まないように残しておく。
+    "
+    ALTER TABLE games ADD COLUMN riot TEXT;
+    CREATE UNIQUE INDEX games_by_riot ON games(riot);
+    CREATE TABLE riot_matches (
+        id      TEXT PRIMARY KEY,
+        game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE
+    );
+",
+    // anime_views: 1話ずつ見た記録。まとめて「見た」にした話数は、日付が分からないので入れない。
+    "
+    CREATE TABLE anime (
+        id         INTEGER PRIMARY KEY,
+        anilist_id INTEGER NOT NULL UNIQUE,
+        title      TEXT NOT NULL,
+        cover_path TEXT,
+        status     TEXT NOT NULL,
+        watched    INTEGER NOT NULL DEFAULT 0,
+        episodes   INTEGER,
+        minutes    INTEGER,
+        rating     INTEGER NOT NULL DEFAULT 0,
+        season     TEXT NOT NULL,
+        studio     TEXT NOT NULL,
+        added_at   INTEGER NOT NULL
+    );
+    CREATE TABLE anime_views (
+        anime_id   INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+        episode    INTEGER NOT NULL,
+        watched_at INTEGER NOT NULL,
+        PRIMARY KEY (anime_id, episode)
+    );
+    CREATE TABLE anime_memos (
+        id         INTEGER PRIMARY KEY,
+        anime_id   INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        text       TEXT NOT NULL
+    );
+    CREATE INDEX anime_memos_by_anime ON anime_memos(anime_id, created_at);
 ",
 ];
 
@@ -141,7 +183,7 @@ impl Store {
                     g.cover_path, g.status, g.rating, g.added_at,
                     g.base_seconds + COALESCE(SUM(s.seconds), 0),
                     NULLIF(MAX(COALESCE(MAX(s.ended_at), 0), COALESCE(g.base_last_played, 0)), 0),
-                    g.position, g.achievements, g.achievements_total
+                    g.position, g.achievements, g.achievements_total, g.riot
              FROM games g LEFT JOIN sessions s ON s.game_id = g.id
              GROUP BY g.id",
         )?;
@@ -381,6 +423,7 @@ impl Store {
         Ok(path.flatten().map(PathBuf::from))
     }
 
+    /// データフォルダの中の画像だけを消す。
     fn remove_cover_file(&self, path: Option<PathBuf>) {
         if let Some(path) = path
             && path.parent() == Some(self.covers_dir.as_path())
@@ -519,13 +562,23 @@ impl Store {
         Ok(())
     }
 
-    pub fn memos(&self, game_id: i64) -> Result<Vec<Memo>> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT id, created_at, text FROM progress_logs
-             WHERE game_id = ?1 ORDER BY created_at DESC, id DESC",
-        )?;
+    /// 新しい順。
+    pub fn memos(&self, subject: Subject) -> Result<Vec<Memo>> {
+        let (sql, id) = match subject {
+            Subject::Game(id) => (
+                "SELECT id, created_at, text FROM progress_logs WHERE game_id = ?1
+                 ORDER BY created_at DESC, id DESC",
+                id,
+            ),
+            Subject::Anime(id) => (
+                "SELECT id, created_at, text FROM anime_memos WHERE anime_id = ?1
+                 ORDER BY created_at DESC, id DESC",
+                id,
+            ),
+        };
+        let mut statement = self.conn.prepare_cached(sql)?;
         let memos = statement
-            .query_map([game_id], |row| {
+            .query_map([id], |row| {
                 Ok(Memo {
                     id: row.get(0)?,
                     created_at: row.get(1)?,
@@ -536,18 +589,29 @@ impl Store {
         Ok(memos)
     }
 
-    pub fn add_memo(&self, game_id: i64, created_at: i64, text: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO progress_logs (game_id, created_at, progress, text)
-             VALUES (?1, ?2, 0, ?3)",
-            params![game_id, created_at, text],
-        )?;
+    pub fn add_memo(&self, subject: Subject, created_at: i64, text: &str) -> Result<()> {
+        let (sql, id) = match subject {
+            Subject::Game(id) => (
+                "INSERT INTO progress_logs (game_id, created_at, progress, text)
+                 VALUES (?1, ?2, 0, ?3)",
+                id,
+            ),
+            Subject::Anime(id) => (
+                "INSERT INTO anime_memos (anime_id, created_at, text) VALUES (?1, ?2, ?3)",
+                id,
+            ),
+        };
+        self.conn.execute(sql, params![id, created_at, text])?;
         Ok(())
     }
 
-    pub fn delete_memo(&self, id: i64) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM progress_logs WHERE id = ?1", [id])?;
+    /// `id` はメモのid。
+    pub fn delete_memo(&self, subject: Subject, id: i64) -> Result<()> {
+        let sql = match subject {
+            Subject::Game(_) => "DELETE FROM progress_logs WHERE id = ?1",
+            Subject::Anime(_) => "DELETE FROM anime_memos WHERE id = ?1",
+        };
+        self.conn.execute(sql, [id])?;
         Ok(())
     }
 }
@@ -555,14 +619,18 @@ impl Store {
 /// 画像を縮小してデータフォルダへコピーし、元の画像が消えても表示できるようにする。
 /// 重い処理なので、画面のスレッドでは呼ばない。
 pub fn copy_cover(covers_dir: &Path, game_id: i64, source: &Path) -> Result<PathBuf> {
-    let image = image::ImageReader::open(source)
-        .with_context(|| format!("{} を開けません", source.display()))?
-        .with_guessed_format()?
-        .decode()
-        .with_context(|| format!("{} を画像として読めません", source.display()))?;
+    let bytes =
+        std::fs::read(source).with_context(|| format!("{} を開けません", source.display()))?;
+    save_cover(covers_dir, &game_id.to_string(), &bytes)
+        .with_context(|| format!("{} をカバーにできません", source.display()))
+}
+
+/// `name` は、ファイル名の頭に付ける、何のカバーかを表す名前。
+pub fn save_cover(covers_dir: &Path, name: &str, image: &[u8]) -> Result<PathBuf> {
+    let image = image::load_from_memory(image).context("画像として読めません")?;
     // 描画側はパス単位で画像をキャッシュするため、差し替えのたびに別名にする。
     let stamp = chrono::Utc::now().timestamp_micros();
-    let target = covers_dir.join(format!("{game_id}-{stamp}.jpg"));
+    let target = covers_dir.join(format!("{name}-{stamp}.jpg"));
     image.thumbnail(600, 900).into_rgb8().save(&target)?;
     Ok(target)
 }
@@ -616,6 +684,9 @@ fn read_game(row: &Row) -> rusqlite::Result<Game> {
             total: row.get(14)?,
         })
         .filter(|found| found.total > 0),
+        riot: row
+            .get::<_, Option<String>>(15)?
+            .and_then(|key| RiotTitle::from_key(&key)),
     })
 }
 
@@ -894,19 +965,21 @@ pub mod tests {
         store
             .add_manual_session(id, &played(100, 120, "memo"))
             .unwrap();
-        store.add_memo(id, 50, "第1章").unwrap();
+        store.add_memo(Subject::Game(id), 50, "第1章").unwrap();
         let session = store.sessions(id).unwrap().remove(0);
-        let memo = store.memos(id).unwrap().remove(0);
+        let memo = store.memos(Subject::Game(id)).unwrap().remove(0);
         store.delete_session(session.id).unwrap();
-        store.delete_memo(memo.id).unwrap();
+        store.delete_memo(Subject::Game(id), memo.id).unwrap();
         assert_eq!(store.games().unwrap()[0].total_seconds, 0);
 
         store.restore_session(id, &session).unwrap();
-        store.add_memo(id, memo.created_at, &memo.text).unwrap();
+        store
+            .add_memo(Subject::Game(id), memo.created_at, &memo.text)
+            .unwrap();
         let restored = store.sessions(id).unwrap().remove(0);
         assert_eq!((restored.started_at, restored.ended_at), (100, 220));
         assert_eq!((restored.manual, restored.memo.as_str()), (true, "memo"));
-        let restored = store.memos(id).unwrap().remove(0);
+        let restored = store.memos(Subject::Game(id)).unwrap().remove(0);
         assert_eq!((restored.created_at, &*restored.text), (50, "第1章"));
     }
 
@@ -920,6 +993,12 @@ pub mod tests {
                  ALTER TABLE sessions DROP COLUMN from_steam;
                  ALTER TABLE games DROP COLUMN steam_log_until;
                  ALTER TABLE games DROP COLUMN position;
+                 DROP INDEX games_by_riot;
+                 ALTER TABLE games DROP COLUMN riot;
+                 DROP TABLE riot_matches;
+                 DROP TABLE anime_memos;
+                 DROP TABLE anime_views;
+                 DROP TABLE anime;
                  ALTER TABLE games DROP COLUMN achievements;
                  ALTER TABLE games DROP COLUMN achievements_total;
                  UPDATE games SET rating = 4;
@@ -955,17 +1034,17 @@ pub mod tests {
         let mut test = TestStore::new();
         let id = test.add_game(&input("A")).unwrap();
         test.set_status(id, Status::Cleared).unwrap();
-        test.add_memo(id, 1, "第2章").unwrap();
+        test.add_memo(Subject::Game(id), 1, "第2章").unwrap();
         test.add_manual_session(id, &played(1, 60, "")).unwrap();
         assert!(Store::open(&test.dir).is_err(), "二重に開けてはいけない");
         test.store = None;
         test.store = Some(Store::open(&test.dir).unwrap());
 
         assert_eq!(test.games().unwrap()[0].status, Status::Cleared);
-        assert_eq!(test.memos(id).unwrap()[0].text, "第2章");
+        assert_eq!(test.memos(Subject::Game(id)).unwrap()[0].text, "第2章");
         test.delete_game(id).unwrap();
         assert!(test.sessions(id).unwrap().is_empty());
-        assert!(test.memos(id).unwrap().is_empty());
+        assert!(test.memos(Subject::Game(id)).unwrap().is_empty());
     }
 
     #[test]

@@ -3,10 +3,9 @@
 use std::time::Duration;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, Styled as _, Subscription, WeakEntity, Window, deferred, div, point,
-    prelude::FluentBuilder as _, px, size,
+    AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Entity, ExternalPaths,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
+    Subscription, WeakEntity, Window, deferred, div, point, px, size,
 };
 
 use super::history::History;
@@ -15,16 +14,15 @@ use super::{
     status_mark,
 };
 use crate::app::Library;
-use crate::domain::{
-    Game, Memo, Status, duration_parts, format_date, format_date_time, format_duration,
-};
+use crate::domain::{Game, Status, Subject, duration_parts, format_date, format_duration};
 use crate::ui::components::layers::{open_menu, show_toast};
 use crate::ui::components::motion::{entrance, figure, rise};
 use crate::ui::components::{
     Anchor, Button, ButtonKind, CONTROL_HEIGHT, CardShadows, MenuItem, PAGE_GAP, PAGE_TOP, Rating,
-    Scroll, Select, Severity, TextInput, Toast, h_flex, page, scroll_area, v_flex,
+    Scroll, Select, Severity, Toast, h_flex, page, section, v_flex,
 };
 use crate::ui::icon::{Icon, icon};
+use crate::ui::memos::Memos;
 use crate::ui::theme::{TextRamp as _, theme};
 use crate::ui::{PAGE_MARGIN, page_left};
 
@@ -40,12 +38,10 @@ pub struct DetailView {
     from: Option<Bounds<Pixels>>,
     /// このページでのカバーの場所。
     cover: Anchor,
-    memo: Entity<TextInput>,
-    logs: Vec<Memo>,
+    memos: Entity<Memos>,
     history: Entity<History>,
     shadows: CardShadows,
     scroll: Scroll,
-    logs_scroll: Scroll,
     _subscription: Subscription,
 }
 
@@ -71,30 +67,25 @@ impl DetailView {
             })
             .detach();
         }
-        let memo = cx.new(|cx| {
-            TextInput::new("memo", "メモ", window, cx)
-                .placeholder("どこまで進んだか、次にやることなど")
-                .multiline()
-        });
-        let subscription = cx.observe(&library, |this, _, cx| this.reload(cx));
+        let subscription = cx.observe(&library, |_, _, cx| cx.notify());
         let shadows = CardShadows::default();
+        let memos = cx.new(|cx| {
+            let subject = Subject::Game(game_id);
+            Memos::new(library.clone(), subject, shadows.clone(), window, cx)
+        });
         let history = cx.new(|cx| History::new(library.clone(), game_id, shadows.clone(), cx));
-        let mut view = DetailView {
+        DetailView {
             library,
             page,
             game_id,
             from,
             cover: Anchor::default(),
-            memo,
-            logs: Vec::new(),
+            memos,
             history,
             shadows,
             scroll: Scroll::default(),
-            logs_scroll: Scroll::default(),
             _subscription: subscription,
-        };
-        view.reload(cx);
-        view
+        }
     }
 
     pub fn game_id(&self) -> i64 {
@@ -103,41 +94,6 @@ impl DetailView {
 
     pub fn cover_bounds(&self) -> Bounds<Pixels> {
         self.cover.bounds()
-    }
-
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        let id = self.game_id;
-        let logs = self.library.update(cx, |library, cx| library.memos(id, cx));
-        if let Some(logs) = logs {
-            self.logs = logs;
-        }
-        cx.notify();
-    }
-
-    fn save_memo(&mut self, cx: &mut Context<Self>) {
-        let text = self.memo.read(cx).text().trim().to_owned();
-        let id = self.game_id;
-        let saved = self
-            .library
-            .update(cx, |library, cx| library.add_memo(id, &text, cx));
-        if saved {
-            self.memo.update(cx, |memo, cx| memo.set_text("", cx));
-            self.logs_scroll.jump_to(0.);
-        }
-    }
-
-    fn delete_log(&mut self, log: &Memo, cx: &mut Context<Self>) {
-        let (game_id, log) = (self.game_id, log.clone());
-        let library = self.library.clone();
-        if library.update(cx, |library, cx| library.delete_memo(log.id, cx)) {
-            let undo = move |_: &mut Window, cx: &mut App| {
-                library.update(cx, |library, cx| library.restore_memo(game_id, &log, cx));
-            };
-            show_toast(
-                Toast::new(Severity::Info, "メモを削除しました").action("元に戻す", undo),
-                cx,
-            );
-        }
     }
 
     fn on_drop(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
@@ -370,50 +326,6 @@ impl DetailView {
         let section = section(Icon::Histogram, "直近1年", Some(total), &self.shadows, cx);
         div().flex().child(section.child(year))
     }
-
-    fn render_logs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let secondary = theme(cx).text_secondary;
-        let empty = self.memo.read(cx).text().trim().is_empty();
-        let logs = v_flex().pr_3().children(self.logs.iter().map(|log| {
-            let entry = log.clone();
-            v_flex()
-                .group("record")
-                .pb_3()
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .caption()
-                        .text_color(secondary)
-                        .child(format_date_time(log.created_at))
-                        .child(div().flex_1())
-                        .child(delete_button(
-                            ("delete-log", log.id as u64),
-                            cx.listener(move |this, _, _, cx| this.delete_log(&entry, cx)),
-                        )),
-                )
-                .child(div().pr_8().child(log.text.clone()))
-        }));
-        section(Icon::Note, "メモ", None::<Div>, &self.shadows, cx)
-            .child(self.memo.clone())
-            // 書き始めるまでは、保存するものがない。
-            .when(!empty, |this| {
-                this.child(
-                    h_flex().justify_end().child(
-                        Button::new("save-memo")
-                            .icon(Icon::Save)
-                            .label("記録")
-                            .on_click(cx.listener(|this, _, _, cx| this.save_memo(cx))),
-                    ),
-                )
-            })
-            // メモが増えても、隣のプレイ履歴より長くはならず、中でスクロールする。
-            .child(
-                scroll_area("logs", &self.logs_scroll, logs)
-                    .flex_1()
-                    .flex_basis(px(0.))
-                    .min_h(px(180.)),
-            )
-    }
 }
 
 impl Render for DetailView {
@@ -443,7 +355,7 @@ impl Render for DetailView {
                             .flex()
                             .flex_wrap()
                             .gap_4()
-                            .child(self.render_logs(cx))
+                            .child(self.memos.clone())
                             .child(self.history.clone()),
                     )
                     .child(self.render_year(window, cx)),
@@ -464,52 +376,4 @@ impl Render for DetailView {
             ))
             .into_any_element()
     }
-}
-
-pub(super) fn section(
-    glyph: Icon,
-    title: &'static str,
-    action: Option<impl IntoElement>,
-    shadows: &CardShadows,
-    cx: &App,
-) -> Div {
-    shadows
-        .card(cx)
-        .flex()
-        .flex_col()
-        .flex_1()
-        .flex_basis(px(340.))
-        .min_w_0()
-        .gap_3()
-        .p_5()
-        .child(
-            h_flex()
-                .h(px(36.))
-                .justify_between()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .body_strong()
-                        .child(icon(glyph, 18.).text_color(theme(cx).text_secondary))
-                        .child(title),
-                )
-                .children(action),
-        )
-}
-
-/// 記録を読むときに目立たないよう、その行にマウスを乗せるまでは薄くしておく。
-pub(super) fn delete_button(
-    id: impl Into<ElementId>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    div()
-        .opacity(0.3)
-        .group_hover("record", |style| style.opacity(1.))
-        .child(
-            Button::new(id)
-                .kind(ButtonKind::Subtle)
-                .icon(Icon::Dismiss)
-                .tooltip("この記録を削除")
-                .on_click(on_click),
-        )
 }

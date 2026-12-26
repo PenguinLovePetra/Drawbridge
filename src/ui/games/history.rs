@@ -9,15 +9,14 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::detail::{delete_button, section};
 use super::forms;
 use crate::app::Library;
 use crate::domain::{Session, day_of, first_of, format_duration, play_level};
 use crate::ui::components::heatmap::{DayPicked, HeatMap, STRENGTH};
 use crate::ui::components::layers::show_toast;
 use crate::ui::components::{
-    Button, ButtonKind, CardShadows, Days, Scroll, Severity, TestId as _, Toast, Turn, h_flex,
-    hover_day, scroll_area, tooltip, v_flex,
+    Button, ButtonKind, CardShadows, Days, Scroll, Severity, TestId as _, Toast, Turn,
+    delete_button, h_flex, hover_day, scroll_area, section, tooltip, v_flex,
 };
 use crate::ui::icon::Icon;
 use crate::ui::theme::{TextRamp as _, theme};

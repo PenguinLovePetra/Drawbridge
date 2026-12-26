@@ -3,13 +3,15 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Context, IntoElement, ParentElement as _, Styled as _,
-    Task, Window, anchored, deferred, div, point, px,
+    AnimationExt as _, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Svg, Task, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::motion::entrance;
-use super::{Anchor, surface};
-use crate::ui::theme::theme;
+use super::{Anchor, TestId as _, h_flex, stars, surface, v_flex};
+use crate::domain::Stars;
+use crate::ui::icon::{Icon, icon};
+use crate::ui::theme::{TextRamp as _, theme};
 
 /// 出るまでの時間。通り過ぎただけでは出さない。
 const WAIT: Duration = Duration::from_millis(550);
@@ -17,6 +19,52 @@ const WAIT: Duration = Duration::from_millis(550);
 const WAIT_NEXT: Duration = Duration::from_millis(90);
 const WIDTH: f32 = 272.;
 const GAP: f32 = 14.;
+
+/// 開かなくても、評価や最後のメモまで分かるようにした内容。ないものは書かない。
+pub struct Summary {
+    pub title: SharedString,
+    pub glyph: Svg,
+    pub status: &'static str,
+    pub rating: Stars,
+    pub facts: Vec<(Icon, String)>,
+    pub memo: Option<SharedString>,
+}
+
+impl Summary {
+    fn render(self, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let facts = self.facts.into_iter().map(|(glyph, text)| {
+            h_flex()
+                .gap_2()
+                .child(icon(glyph, 16.).text_color(theme.text_secondary))
+                .child(text)
+        });
+        v_flex()
+            .test_id("peek")
+            .gap(px(10.))
+            .child(div().body_strong().line_clamp(3).child(self.title))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(self.glyph)
+                    .child(self.status)
+                    .child(div().flex_1())
+                    .when(self.rating > Stars::default(), |this| {
+                        this.child(stars(self.rating, 15., cx))
+                    }),
+            )
+            .children(facts)
+            .children(self.memo.map(|memo| {
+                div()
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(theme.divider)
+                    .text_color(theme.text_secondary)
+                    .line_clamp(4)
+                    .child(memo)
+            }))
+    }
+}
 
 #[derive(Default)]
 pub struct Peek {
@@ -66,7 +114,7 @@ impl Peek {
     /// 右に、入りきらなければ左に出す。マウスの邪魔はしない。
     pub fn render(
         &self,
-        content: AnyElement,
+        summary: Summary,
         window: &Window,
         cx: &App,
     ) -> Option<impl IntoElement + use<>> {
@@ -80,7 +128,7 @@ impl Peek {
         let content = surface(theme.flyout, theme.radius.flyout, 22., cx)
             .w(px(WIDTH))
             .p_4()
-            .child(content)
+            .child(summary.render(cx))
             .with_animation(("peek", self.count), entrance(260), move |this, t| {
                 // カードの側から、すっと出てくる。
                 this.opacity(t).left(px(side * 14. * (1. - t)))

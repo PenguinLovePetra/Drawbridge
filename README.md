@@ -1,6 +1,6 @@
 # Drawbridge
 
-PCゲームをライブラリとして並べ、プレイ時間と進捗を記録するWindowsアプリ。Rust と [GPUI](https://gpui.rs) 製。UI部品はすべてこのリポジトリの中で作っている。
+PCゲームとアニメを棚に並べ、遊んだ時間や見た話数、評価、メモを記録するWindowsアプリ。Rust と [GPUI](https://gpui.rs) 製。UI部品はすべてこのリポジトリの中で作っている。
 
 ## 使い方
 
@@ -10,20 +10,39 @@ cargo run --release
 
 必要なもの: rustup と Visual Studio Build Tools（C++）。Rustのバージョンは `rust-toolchain.toml` の指定が自動で使われる。
 
-- **更新**（ゲームの右上の回る矢印） Steamに新しく入れたゲームを加え、プレイ時間と履歴を合わせる。Steamがローカルに置いたファイルを読むだけで、通信はしない。一覧から削除したゲームは戻さない。
+### ゲーム
+
+- **更新**（ゲームの右上の回る矢印） Steamに新しく入れたゲームを加え、プレイ時間と履歴を合わせる。SteamはPCの中のファイルを読むだけで、通信はしない。Riot Gamesをつないでいれば、新しい対戦も取り込む。一覧から削除したゲームは戻さない。
 - **Steamのゲームを選んで追加**（「…」の中） インストールしていないゲームも選べる。一覧から削除したゲームには、チェックが入っていない。チェックを外して追加したゲームも、「更新」では加えない。
 - **ゲームを手動で追加**（「…」の中） exeを指定して登録する。一覧へexeをドロップしてもよい。
 - **並べ替え** ゲームをつかんで動かす。並び順は「自分で並べた順」になり、ほかの順に変えても、選び直せば元に戻る。
 - **プレイ記録** Drawbridgeが開いている間、登録したゲームの起動を5秒ごとに確認して自動で記録する。Steamやショートカットから直接起動しても記録される。
 - **過去のプレイ** Steamのゲームは、いつ何時間遊んだかをSteamの記録から取り込む。起動したときと「更新」のときに読む。
 - **1年分の記録**（ゲームの右上のグラフ） 1日1枚のタイルで、長く遊んだ日ほど濃い。日を選ぶと、その日に遊んだゲームが出る。ゲームごとの1年は、詳細の下にある。
-- **進捗** ステータス、進捗率、0.5刻みの評価、日付つきのメモを残せる。
+- **記録** ステータス、0.5刻みの評価、日付つきのメモを残せる。Steamの実績は、解除した数がそのまま出る。すべて解除すると、ステータスが「コンプリート」になる。
+- **カバーに乗せて待つ** 評価、時間、実績、最後のメモが横に出る。
+
+### LoLとTFTの記録
+
+設定の「Riot Games」か、ゲームの「…」から、Riot ID（`名前#JP1`）とAPIキーを入れてつなぐ。対戦が、勝敗や順位と一緒にプレイ履歴へ入る。つないだ後は、起動したとき、ゲームを閉じたとき、「更新」を押したときに、新しい対戦だけを取り込む。
+
+- APIキーは [Riot Developer Portal](https://developer.riotgames.com/) で自分で作る。最初にもらえる Development Key は24時間で切れる。使い続けるなら、同じページから Personal API Key を申請する。
+- キーはWindowsの資格情報マネージャーに保存し、データベースやこのリポジトリには書かない。
+- 通信の回数に上限（2分で100回）があるので、最初の取り込みは対戦の数だけ時間がかかる。途中で閉じても、次は続きから始まる。
+- 同じ時間をDrawbridgeが記録していたら、時間は足さず、結果だけを書き添える。
+- 対応しているのは、アジアのサーバー（日本、韓国）の記録。
+
+### アニメ（試作）
+
+- **追加** 名前で探して選ぶ。カバー画像、話数、放送時期、制作会社は [AniList](https://anilist.co) から取る。
+- **見た話の記録** 詳細の「第N話を見た」か、カバーの右クリックから。最後の話まで見ると「見終わった」になる。
+- **視聴記録**（右上のグラフ） ゲームと同じ1年分のタイル。時間は、1話の長さと見た話数から出す。
 
 ### キーボード
 
 | キー | 動作 |
 | --- | --- |
-| `Ctrl+K`、`Ctrl+F` | ゲームや操作を検索 |
+| `Ctrl+K`、`Ctrl+F` | ゲーム、アニメ、操作を検索 |
 | `Ctrl+N` | ゲームを追加 |
 | `Alt+←`、マウスの戻るボタン | 前の画面へ戻る |
 | `Tab`、矢印キー、`Enter` | 部品や一覧の中を移動して選ぶ |
@@ -50,8 +69,8 @@ cargo run --release
 
 | 層 | 役割 | 置かないもの |
 | --- | --- | --- |
-| `src/domain/` | データ型と決まり（並べ替え、取り込みの初期選択、入力の確認、日ごとの集計、設定の読み書きの形） | 画面、保存、時計以外のOSの機能 |
-| `src/data/` | SQLite、Steamのファイル、プロセス、ゲームの起動 | 何をどう選ぶかの判断 |
+| `src/domain/` | データ型と決まり（並べ替え、取り込みの初期選択、見た話数とステータスの関係、入力の確認、日ごとの集計、設定の読み書きの形） | 画面、保存、時計以外のOSの機能 |
+| `src/data/` | SQLite、Steamのファイル、プロセス、ゲームの起動、Riot GamesとAniListとの通信、キーの保管 | 何をどう選ぶかの判断 |
 | `src/app/` | 画面が共有する、ただ1つの状態 `Library`。変更はすべてここを通り、保存してから画面へ知らせる | 見た目 |
 | `src/ui/` | 表示と、開いているメニューのような画面だけの状態 | 保存先への直接の読み書き、データの決まり |
 
@@ -60,9 +79,11 @@ cargo run --release
 | 画面のファイル | 役割 |
 | --- | --- |
 | `src/ui/shell.rs` | サイドバー、検索、ウィンドウの枠。機能を増やすときは `Page` に足す |
-| `src/ui/games/` | ゲームのページ。`activity.rs` は全体の1年分の記録、`heatmap.rs` はそのタイル、`history.rs` はゲームごとの履歴、`reorder.rs` はつかんで並べ替え、`tilt.rs` はカバーの傾き |
+| `src/ui/games/` | ゲームのページ。`history.rs` はゲームごとの履歴、`reorder.rs` はつかんで並べ替え、`riot_form.rs` はRiot Gamesとの接続 |
+| `src/ui/anime/` | アニメのページ。`add.rs` は探して加えるダイアログ、`detail.rs` は1作品の詳細 |
+| `src/ui/activity.rs`、`src/ui/memos.rs` | どの棚でも使う、1年分の記録とメモ。棚ごとの違いは `Shelf` と `Subject` で渡す |
 | `src/ui/settings.rs` | 設定のページ |
-| `src/ui/components/` | 自作のUI部品。`page.rs` はページの骨組み、`scroll.rs` は滑らかなスクロール、`motion.rs` は動き、`lively.rs` は押したときのアイコンの演出 |
+| `src/ui/components/` | 自作のUI部品。`page.rs` はページの骨組み、`cover.rs` と `tilt.rs` はカバーとその傾き、`peek.rs` は乗せて待つと出る詳細、`heatmap.rs` は1年分のタイル、`calendar.rs` は月のカレンダー、`scroll.rs` は滑らかなスクロール、`motion.rs` は動き、`lively.rs` は押したときのアイコンの演出 |
 | `src/ui/icon.rs` | 使っているアイコンの一覧 |
 | `src/ui/effects.rs` | アニメーションの設定 |
 | `src/ui/theme.rs`、`src/ui/theme/definition.rs` | `assets/themes/` の定義ファイルから、いまの見た目を作る |
@@ -80,9 +101,9 @@ cargo run --release
 
 ## テーマを増やす
 
-見た目は「スタイル」と「カラー」に分かれていて、別々に選べる。スタイルは `assets/themes` のファイル1つで、フォント、角の丸み、影、角の飾り、地の模様、サイドバーの線、動きの速さと弾みを決める。カラーは `assets/themes/colors.toml` の `[[palette]]` 1つで、どのスタイルとも組み合わせられる。
+見た目は「スタイル」ごとに決まる。スタイルは `assets/themes` のファイル1つで、フォント、角の丸み、影、角の飾り、地の模様、サイドバーの線、動きの速さと弾みと、そのスタイルで選べるカラー（`[[palette]]`）を持つ。カラーはほかのスタイルには出ないので、確かめるのは書いた分だけで、掛け算では増えない。最後に選んだカラーは、スタイルごとに覚えておく。
 
-- **カラーを増やす** `colors.toml` に `[[palette]]` を足す。
+- **カラーを増やす** 使いたいスタイルのファイルに `[[palette]]` を足す。
 - **「〜風のUI」を増やす** `soft.toml` を写して書き換え、`src/ui/theme/definition.rs` の `STYLE_FILES` に足す。
 - **定義にない飾りがほしい** `definition.rs` に項目を足し、`components.rs` の `surface`（浮いた面）や `backdrop`（地）で描く。どの画面もこれを通すので、直すのは1か所で済む。
 
@@ -92,6 +113,10 @@ cargo run --release
 
 環境変数 `DRAWBRIDGE_WINDOW` に `-1900,60` のように書いて起動すると、その場所に、ほかのウィンドウの前へ出ずに開く。
 
-## 使っている素材
+## 使っている素材とデータ
 
 アイコンは [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（Microsoft、MITライセンス、`assets/icons/LICENSE`）。
+
+アニメの情報とカバー画像は [AniList](https://anilist.co)、LoLとTFTの対戦の記録と絵は Riot Games API と Data Dragon から取る。どちらも、使う人が頼んだときにそのPCへ取り込むだけで、このリポジトリには含めない。
+
+Drawbridge isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.

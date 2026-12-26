@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::SortKey;
+use super::{RiotTitle, SortKey};
 
 /// アプリ全体の動き。動きの種類が増えても、選ぶのはここだけにする。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +67,9 @@ pub struct Settings {
     pub reversed: bool,
     /// 一覧から削除したか、加えないと決めたSteamゲームのappid。自分で選ぶまでは戻さない。
     pub hidden: BTreeSet<u32>,
+    /// 記録を取り込むRiot ID。空なら、つないでいない。APIキーはここには書かない。
+    pub riot_id: String,
+    pub riot_titles: BTreeSet<RiotTitle>,
 }
 
 impl Settings {
@@ -102,6 +105,11 @@ impl Settings {
                 .split(',')
                 .filter_map(|appid| appid.parse().ok())
                 .collect(),
+            riot_id: text("riot.id").unwrap_or_default().to_owned(),
+            riot_titles: match text("riot.titles") {
+                Some(titles) => titles.split(',').filter_map(RiotTitle::from_key).collect(),
+                None => RiotTitle::ALL.into(),
+            },
         }
     }
 
@@ -115,13 +123,15 @@ impl Settings {
     }
 
     /// 保存する名前と値。
-    pub fn entries(&self) -> [(&'static str, String); 6] {
+    pub fn entries(&self) -> [(&'static str, String); 8] {
         let hidden: Vec<String> = self.hidden.iter().map(u32::to_string).collect();
         let colors: Vec<String> = self
             .colors
             .iter()
             .map(|(style, color)| format!("{style}:{color}"))
             .collect();
+        let riot_titles = self.riot_titles.iter().map(|title| title.key());
+        let riot_titles: Vec<&str> = riot_titles.collect();
         let direction = if self.reversed { "-" } else { "" };
         [
             ("theme.style", self.style.clone()),
@@ -130,6 +140,8 @@ impl Settings {
             ("games.view", self.view.key().to_owned()),
             ("games.sort", format!("{direction}{}", self.sort.key())),
             ("steam.hidden", hidden.join(",")),
+            ("riot.id", self.riot_id.clone()),
+            ("riot.titles", riot_titles.join(",")),
         ]
     }
 }
@@ -174,6 +186,8 @@ mod tests {
                 sort: SortKey::Rating,
                 reversed,
                 hidden: [30, 10].into(),
+                riot_id: "名前#JP1".into(),
+                riot_titles: [RiotTitle::Tft].into(),
             };
             let saved = settings.entries().map(|(key, value)| (key.into(), value));
             assert_eq!(Settings::load(&saved.into()), settings);

@@ -1,7 +1,10 @@
+mod activity;
+mod anime;
 mod components;
 mod effects;
 mod games;
 mod icon;
+mod memos;
 mod settings;
 mod shell;
 #[cfg(test)]

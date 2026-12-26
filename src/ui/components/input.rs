@@ -1,5 +1,6 @@
 //! 文字の入力欄。1行と複数行、日本語入力、選択、元に戻す操作に対応する。
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -128,6 +129,8 @@ pub struct TextInput {
     icon: Option<Icon>,
     clearable: bool,
     multiline: bool,
+    /// 打った文字を見せない。
+    secret: bool,
 
     focus: FocusHandle,
     text: String,
@@ -186,6 +189,7 @@ impl TextInput {
             icon: None,
             clearable: false,
             multiline: false,
+            secret: false,
             focus,
             text: String::new(),
             selection: 0..0,
@@ -225,6 +229,20 @@ impl TextInput {
     pub fn multiline(mut self) -> TextInput {
         self.multiline = true;
         self
+    }
+
+    /// 打った文字を伏せ、コピーもできないようにする。
+    pub fn secret(mut self) -> TextInput {
+        self.secret = true;
+        self
+    }
+
+    /// 画面に描く文字。伏せるときも、カーソルの位置を求められるように、長さは同じにする。
+    fn shown_text(&self) -> Cow<'_, str> {
+        match self.secret {
+            true => "*".repeat(self.text.len()).into(),
+            false => self.text.as_str().into(),
+        }
     }
 
     pub fn initial_text(mut self, text: impl Into<String>) -> TextInput {
@@ -369,7 +387,7 @@ impl TextInput {
                 self.move_to(self.text.len(), true, cx);
             }
             Command::Copy | Command::Cut => {
-                if selected.is_empty() {
+                if selected.is_empty() || self.secret {
                     return;
                 }
                 cx.write_to_clipboard(ClipboardItem::new_string(selected));
@@ -457,7 +475,12 @@ impl TextInput {
 
     fn index_for_mouse(&self, position: Point<Pixels>) -> usize {
         self.layout.as_ref().map_or(0, |layout| {
-            layout.index(position - layout.bounds.origin + self.scroll, &self.text)
+            let text = self.shown_text();
+            let index = layout.index(position - layout.bounds.origin + self.scroll, &text);
+            (0..=index)
+                .rev()
+                .find(|&index| self.text.is_char_boundary(index))
+                .unwrap_or_default()
         })
     }
 
@@ -940,7 +963,14 @@ impl Element for TextArea {
             .collect(),
         };
         let wrap = input.multiline.then_some(bounds.size.width);
-        let mut layout = TextLayout::new(&input.text, &runs, wrap, font_size, line_height, window);
+        let mut layout = TextLayout::new(
+            &input.shown_text(),
+            &runs,
+            wrap,
+            font_size,
+            line_height,
+            window,
+        );
         layout.bounds = bounds;
 
         let placeholder = (input.text.is_empty() && !input.placeholder.is_empty()).then(|| {
@@ -1110,7 +1140,7 @@ impl Render for TextInput {
             .test_id(self.id)
             .role(role)
             .aria_label(self.label.clone())
-            .aria_value(self.text.clone())
+            .aria_value(self.shown_text().into_owned())
             .key_context(context)
             .track_focus(&self.focus)
             .tab_index(0)

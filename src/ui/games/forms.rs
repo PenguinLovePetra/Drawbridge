@@ -11,7 +11,9 @@ use gpui::{
 };
 
 use crate::app::{GameField, Library, Rejected, SessionField};
-use crate::domain::{GameInput, SessionInput, format_date_time, now, parse_date_time};
+use crate::domain::{
+    Game, GameInput, SessionInput, day_of, format_date_time, now, parse_date_time,
+};
 use crate::ui::components::layers::open_dialog;
 use crate::ui::components::tooltip;
 use crate::ui::components::{Button, Form, TextInput, date_button, h_flex, v_flex};
@@ -21,7 +23,7 @@ use crate::ui::theme::{TextRamp as _, theme};
 pub(super) const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
 
 /// 直すべき入力欄へ移り、出すべきメッセージを返す。`None` なら、閉じてよい。
-fn focus_wrong_field<F>(
+pub(super) fn focus_wrong_field<F>(
     result: Result<(), Rejected<F>>,
     input: impl FnOnce(F) -> Entity<TextInput>,
     window: &mut Window,
@@ -48,7 +50,7 @@ fn text_input(
     cx.new(|cx| TextInput::new(id, label, window, cx).initial_text(value))
 }
 
-fn field(glyph: Icon, label: &'static str, control: impl IntoElement, cx: &App) -> Div {
+pub(super) fn field(glyph: Icon, label: &'static str, control: impl IntoElement, cx: &App) -> Div {
     let color = theme(cx).text_secondary;
     v_flex()
         .gap(px(6.))
@@ -69,8 +71,8 @@ fn field(glyph: Icon, label: &'static str, control: impl IntoElement, cx: &App) 
 struct GameForm {
     library: Entity<Library>,
     game_id: Option<i64>,
-    /// Steamのゲームは起動方法が決まっているので、exeと引数は入力させない。
-    is_steam: bool,
+    /// 起動のしかたが決まっているゲームには、exeと引数を入力させない。
+    has_launcher: bool,
     title: Entity<TextInput>,
     exe: Entity<TextInput>,
     dir: Entity<TextInput>,
@@ -121,7 +123,7 @@ fn open_game_form(
     let form = GameForm {
         library,
         game_id,
-        is_steam: game.is_some_and(|game| game.steam_appid.is_some()),
+        has_launcher: game.is_some_and(Game::has_launcher),
         title: text_input("form-title", "タイトル", title, window, cx),
         exe: text_input("form-exe", "実行ファイル", exe, window, cx),
         dir: text_input("form-dir", "ゲームのフォルダー", dir, window, cx),
@@ -255,7 +257,7 @@ impl Render for GameForm {
         v_flex()
             .gap_4()
             .child(field(Icon::Title, "タイトル", self.title.clone(), cx))
-            .when(!self.is_steam, |this| {
+            .when(!self.has_launcher, |this| {
                 this.child(field(
                     Icon::Apps,
                     "実行ファイル",
@@ -310,7 +312,13 @@ pub(super) fn open_session_form(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let start = format_date_time(now() - 3600);
+    let start = now() - 3600;
+    // 0時台に今日の分を加えるときは、1時間前は昨日になる。
+    let date = match date == day_of(now()) {
+        true => day_of(start),
+        false => date,
+    };
+    let start = format_date_time(start);
     let (_, time) = start.split_once(' ').unwrap_or_default();
     let form = SessionForm {
         library,

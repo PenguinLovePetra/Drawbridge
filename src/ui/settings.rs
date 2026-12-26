@@ -12,18 +12,26 @@ use super::components::{
     setting_row, v_flex,
 };
 use super::effects::set_motion;
+use super::games::open_riot_form;
 use super::icon::Icon;
 use super::theme::{self, SYSTEM, Style, TextRamp as _, styles, theme};
 use crate::app::Library;
 use crate::domain::{Motion, Settings};
 
-const LICENSES: [(&str, &str, &str); 2] = [
+/// 使っている素材と、データの提供元。
+const LICENSES: [(&str, &str, &str); 4] = [
     (
         "Fluent UI System Icons",
         "MIT",
         "https://github.com/microsoft/fluentui-system-icons",
     ),
     ("GPUI", "Apache-2.0", "https://www.gpui.rs"),
+    ("AniList", "作品の情報", "https://anilist.co"),
+    (
+        "Riot Games API",
+        "対戦の記録",
+        "https://developer.riotgames.com",
+    ),
 ];
 /// 右に並ぶ部品の幅。揃えて、選んだものの長さで変わらないようにする。
 const CONTROL_WIDTH: f32 = 220.;
@@ -67,7 +75,9 @@ fn motion_icon(motion: Motion) -> Icon {
 }
 
 impl SettingsPage {
-    pub fn new(library: Entity<Library>) -> SettingsPage {
+    pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> SettingsPage {
+        // 取り込みの進み具合を見せる。
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
         SettingsPage {
             library,
             scroll: Scroll::default(),
@@ -159,6 +169,58 @@ impl SettingsPage {
             .child(row(Icon::Sparkle, "アニメーション", motion))
     }
 
+    /// つないでいないときは入力へ、つないだ後は、取り込みや解除を選べるメニューへ。
+    fn render_accounts(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let library = self.library.read(cx);
+        let label = match (library.riot_progress(), library.riot_id()) {
+            (Some((_, 0)), _) => "確認しています…".to_owned(),
+            (Some((done, total)), _) => format!("{done} / {total}件"),
+            (None, Some(id)) => id.to_owned(),
+            (None, None) => "つなぐ".to_owned(),
+        };
+        let connected = library.riot_id().is_some();
+        let anchor = Anchor::default();
+        let marker = anchor.marker();
+        let library = self.library.clone();
+        let riot = Button::new("riot")
+            .fill()
+            .icon(if connected { Icon::Person } else { Icon::Add })
+            .label(label)
+            .on_click(move |_, window, cx| {
+                if !connected {
+                    return open_riot_form(library.clone(), window, cx);
+                }
+                let [import, change, leave] = [(); 3].map(|()| library.clone());
+                let items = vec![
+                    MenuItem::new("いま取り込む")
+                        .icon(Icon::ArrowSync)
+                        .on_click(move |_, cx| {
+                            import.update(cx, |library, cx| library.import_from_riot(true, cx));
+                        }),
+                    MenuItem::new("Riot IDとキーを変更")
+                        .icon(Icon::Key)
+                        .on_click(move |window, cx| open_riot_form(change.clone(), window, cx)),
+                    MenuItem::separator(),
+                    MenuItem::new("解除")
+                        .icon(Icon::Disconnect)
+                        .destructive()
+                        .on_click(move |_, cx| {
+                            leave.update(cx, |library, cx| library.disconnect_riot(cx));
+                        }),
+                ];
+                open_menu(anchor.bounds(), items, window, cx);
+            });
+        let control = div()
+            .relative()
+            .w(px(CONTROL_WIDTH))
+            .child(marker)
+            .child(riot);
+        self.shadows
+            .card(cx)
+            .py_2()
+            .child(setting_row(Icon::Trophy, "Riot Games", control, cx))
+    }
+
     fn render_about(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let data_dir = self.library.read(cx).data_dir().to_owned();
         let data_path = data_dir.to_string_lossy().into_owned();
@@ -225,6 +287,7 @@ impl Render for SettingsPage {
                 .gap_4()
                 .child(self.shadows.layer())
                 .child(self.render_look(cx))
+                .child(self.render_accounts(cx))
                 .child(self.render_about(cx)),
         );
         page("settings", &self.scroll, header, content, cx)

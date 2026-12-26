@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use super::RiotTitle;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
     Backlog,
@@ -94,6 +96,8 @@ pub struct Game {
     pub install_dir: Option<PathBuf>,
     pub launch_args: String,
     pub steam_appid: Option<u32>,
+    /// Riot Clientから起動し、対戦の記録を取り込むゲーム。
+    pub riot: Option<RiotTitle>,
     pub cover_path: Option<PathBuf>,
     pub status: Status,
     /// 実績のないゲームや、Steamがまだ数えていないゲームでは `None`。
@@ -109,7 +113,12 @@ pub struct Game {
 
 impl Game {
     pub fn can_launch(&self) -> bool {
-        self.steam_appid.is_some() || self.exe_path.is_some()
+        self.has_launcher() || self.exe_path.is_some()
+    }
+
+    /// SteamやRiot Clientのように、起動のしかたが決まっている。
+    pub fn has_launcher(&self) -> bool {
+        self.steam_appid.is_some() || self.riot.is_some()
     }
 }
 
@@ -246,6 +255,7 @@ mod tests {
             install_dir: None,
             launch_args: String::new(),
             steam_appid: None,
+            riot: None,
             cover_path: None,
             status,
             achievements: None,

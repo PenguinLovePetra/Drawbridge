@@ -9,6 +9,7 @@ use gpui::{
     div, font, prelude::FluentBuilder as _, px, relative, rgb, white,
 };
 
+use super::anime::{self, AnimePage};
 use super::components::layers::{self, FocusNext, FocusPrevious, has_modal, show_toast};
 use super::components::motion::{Glider, rise};
 use super::components::palette::{self, PaletteItem};
@@ -22,7 +23,7 @@ use super::settings::SettingsPage;
 use super::theme::{self, SYMBOL_FONT, SYMBOL_FONT_FALLBACK, TextRamp as _, theme};
 use super::{TITLE_BAR_HEIGHT, compact, page_left};
 use crate::app::{Library, LibraryEvent};
-use crate::domain::{Settings, SortKey, format_duration, search_key, visible_games};
+use crate::domain::{Settings, SortKey, format_duration, search_key, visible_anime, visible_games};
 
 actions!(app, [OpenPalette, AddGame, GoBack]);
 
@@ -39,17 +40,19 @@ pub(super) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
     Games,
+    Anime,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 2] = [Page::Games, Page::Settings];
+    const ALL: [Page; 3] = [Page::Games, Page::Anime, Page::Settings];
     /// サイドバーの上から並べるもの。設定だけは下端に置く。
-    const FEATURES: [Page; 1] = [Page::Games];
+    const FEATURES: [Page; 2] = [Page::Games, Page::Anime];
 
     fn label(self) -> &'static str {
         match self {
             Page::Games => "ゲーム",
+            Page::Anime => "アニメ",
             Page::Settings => "設定",
         }
     }
@@ -57,6 +60,7 @@ impl Page {
     fn icon(self) -> Icon {
         match self {
             Page::Games => Icon::Games,
+            Page::Anime => Icon::Movies,
             Page::Settings => Icon::Settings,
         }
     }
@@ -65,6 +69,7 @@ impl Page {
     fn active_icon(self) -> Icon {
         match self {
             Page::Games => Icon::GamesFilled,
+            Page::Anime => Icon::MoviesFilled,
             Page::Settings => Icon::SettingsFilled,
         }
     }
@@ -74,6 +79,7 @@ pub struct AppView {
     pub(super) library: Entity<Library>,
     pub(super) page: Page,
     pub(super) games: Entity<GamesPage>,
+    anime: Entity<AnimePage>,
     settings: Entity<SettingsPage>,
     focus: FocusHandle,
     /// サイドバーの項目を押した回数。アイコンの演出に使う。
@@ -105,13 +111,15 @@ impl AppView {
             }),
         ];
         let games = cx.new(|cx| GamesPage::new(library.clone(), cx));
-        let settings = cx.new(|_| SettingsPage::new(library.clone()));
+        let anime = cx.new(|cx| AnimePage::new(library.clone(), cx));
+        let settings = cx.new(|cx| SettingsPage::new(library.clone(), cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         AppView {
             library,
             page: Page::Games,
             games,
+            anime,
             settings,
             focus,
             plays: Default::default(),
@@ -120,10 +128,15 @@ impl AppView {
     }
 
     fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        // ゲームの詳細を見ているときに「ゲーム」を押したら、一覧へ戻る。
-        if self.page == page && page == Page::Games {
-            self.games
-                .update(cx, |games, cx| games.show_list(window, cx));
+        // 詳細を見ているときに同じページを押したら、一覧へ戻る。
+        if self.page == page {
+            match page {
+                Page::Games => self
+                    .games
+                    .update(cx, |games, cx| games.show_list(window, cx)),
+                Page::Anime => self.anime.update(cx, |anime, cx| anime.show_list(cx)),
+                Page::Settings => {}
+            }
         }
         self.page = page;
         self.focus.focus(window, cx);
@@ -134,7 +147,7 @@ impl AppView {
         let view = cx.entity();
         let library = self.library.clone();
         let search = move |query: &str, cx: &App| palette_items(query, &view, &library, cx);
-        palette::open("ゲームや操作を検索", search, window, cx);
+        palette::open("ゲーム、アニメ、操作を検索", search, window, cx);
     }
 
     fn render_sidebar(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -292,6 +305,26 @@ fn palette_items(
             }
         })
         .collect();
+    let anime = library.read(cx).anime();
+    // 何も打っていないときは、最近遊んだゲームだけを見せる。
+    let limit = if limit == RECENT { 0 } else { limit };
+    let found = visible_anime(anime, None, query).into_iter().take(limit);
+    items.extend(found.map(|ix| {
+        let (id, view) = (anime[ix].id, view.clone());
+        PaletteItem {
+            icon: Icon::Movies,
+            label: anime[ix].title.clone().into(),
+            detail: anime[ix].status.label().into(),
+            on_pick: Rc::new(move |window, cx| {
+                view.update(cx, |view, cx| {
+                    view.page = Page::Anime;
+                    view.anime
+                        .update(cx, |anime, cx| anime.open_detail(id, window, cx));
+                    cx.notify();
+                });
+            }),
+        }
+    }));
 
     let query = search_key(query);
     let mut command = |glyph: Icon, label: &'static str, detail: &'static str, on_pick| {
@@ -307,9 +340,9 @@ fn palette_items(
     let refresh = library.clone();
     command(
         Icon::ArrowSync,
-        "Steamの情報を更新",
+        "ゲームの情報を更新",
         "",
-        Rc::new(move |_, cx| refresh.update(cx, Library::refresh_from_steam)),
+        Rc::new(move |_, cx| refresh.update(cx, Library::refresh)),
     );
     let import = library.clone();
     command(
@@ -318,12 +351,26 @@ fn palette_items(
         "",
         Rc::new(move |window, cx| games::open_steam_import(import.clone(), window, cx)),
     );
+    let riot = library.clone();
+    command(
+        Icon::Trophy,
+        "LoLとTFTの記録を取り込む",
+        "",
+        Rc::new(move |window, cx| games::open_riot_form(riot.clone(), window, cx)),
+    );
     let add = library.clone();
     command(
         Icon::Add,
         "ゲームを手動で追加",
         "Ctrl+N",
         Rc::new(move |window, cx| games::open_add_form(add.clone(), None, window, cx)),
+    );
+    let add = library.clone();
+    command(
+        Icon::Movies,
+        "アニメを追加",
+        "",
+        Rc::new(move |window, cx| anime::open_add_anime(add.clone(), window, cx)),
     );
     let records = view.clone();
     command(
@@ -355,6 +402,7 @@ impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.page {
             Page::Games => self.games.clone().into_any_element(),
+            Page::Anime => self.anime.clone().into_any_element(),
             Page::Settings => self.settings.clone().into_any_element(),
         };
         // ページが変わるたびに、新しい中身が浮き上がる。
@@ -373,10 +421,11 @@ impl Render for AppView {
                     games::open_add_form(this.library.clone(), None, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
-                if this.page == Page::Games && !has_modal(cx) {
-                    this.games.update(cx, |games, cx| games.go_back(window, cx));
-                }
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| match this.page {
+                _ if has_modal(cx) => {}
+                Page::Games => this.games.update(cx, |games, cx| games.go_back(window, cx)),
+                Page::Anime => this.anime.update(cx, |anime, cx| anime.go_back(cx)),
+                Page::Settings => {}
             }))
     }
 }
@@ -531,6 +580,13 @@ fn toast(event: &LibraryEvent) -> Toast {
         LibraryEvent::PlaysImported(count) => (
             Severity::Success,
             format!("Steamの記録から、プレイ履歴を{count}件取り込みました"),
+        ),
+        LibraryEvent::MatchesImported(0) => {
+            (Severity::Info, "Riot Gamesの記録は最新です".to_owned())
+        }
+        LibraryEvent::MatchesImported(count) => (
+            Severity::Success,
+            format!("Riot Gamesの記録を{count}件取り込みました"),
         ),
         LibraryEvent::Error(message) => (Severity::Error, message.clone()),
     };

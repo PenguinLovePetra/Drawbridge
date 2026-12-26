@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnimationExt as _, App, Div, FontWeight, InteractiveElement as _, IntoElement,
+    AnimationExt as _, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Transformation, Window, div, prelude::FluentBuilder as _, px, size,
+    Toggled, Transformation, Window, div, prelude::FluentBuilder as _, px, size,
 };
 
 use super::motion::{Glider, pop};
@@ -14,7 +14,7 @@ use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
 
 /// チェックボックスの四角。行全体をクリックできるように、押す処理は持たない。
-pub fn check_mark(checked: bool, cx: &App) -> Div {
+fn check_mark(checked: bool, cx: &App) -> Div {
     let theme = theme(cx);
     h_flex()
         .justify_center()
@@ -31,6 +31,52 @@ pub fn check_mark(checked: bool, cx: &App) -> Div {
             ),
             false => this.border_2().border_color(theme.groove),
         })
+}
+
+/// 1行ずつ選べる項目。右に続けて、細かい情報を置ける。
+pub fn check_row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    checked: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let content = div().truncate().child(label.clone());
+    check_item(id, label, checked, 40., content, cx)
+}
+
+/// `label` は読み上げ用の名前。見せるのは `content`。
+pub fn check_item(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    checked: bool,
+    height: f32,
+    content: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = theme(cx);
+    let hover = theme.control;
+    let ring = theme.focus_ring();
+    h_flex()
+        .id(id)
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(match checked {
+            true => Toggled::True,
+            false => Toggled::False,
+        })
+        .tab_index(0)
+        .cursor_pointer()
+        .w_full()
+        .h(px(height))
+        .flex_shrink_0()
+        .pl_2()
+        .pr_4()
+        .gap_3()
+        .rounded(px(theme.radius.control))
+        .hover(move |style| style.bg(hover))
+        .focus_visible(move |style| style.shadow(ring))
+        .child(check_mark(checked, cx))
+        .child(div().flex_1().min_w_0().child(content))
 }
 
 /// 切り替えの1つ。

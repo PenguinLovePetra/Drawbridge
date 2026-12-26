@@ -9,12 +9,17 @@ use anyhow::{Result, bail};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+use super::riot;
 use crate::domain::Game;
 
 /// 終わるまで呼び出し元を止めるので、画面のスレッドでは呼ばない。
 pub fn launch(game: &Game) -> Result<()> {
     if let Some(appid) = game.steam_appid {
         return shell_open(OsStr::new(&format!("steam://rungameid/{appid}")), "", None);
+    }
+    if let Some(title) = game.riot {
+        let (client, args) = riot::client(title)?;
+        return shell_open(client.as_os_str(), &args, client.parent());
     }
     let Some(exe) = &game.exe_path else {
         bail!("実行ファイルが設定されていません");

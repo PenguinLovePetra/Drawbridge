@@ -15,6 +15,13 @@ pub struct Session {
     pub memo: String,
 }
 
+/// メモを付ける相手。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    Game(i64),
+    Anime(i64),
+}
+
 #[derive(Clone, Debug)]
 pub struct Memo {
     pub id: i64,

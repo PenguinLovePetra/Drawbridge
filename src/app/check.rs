@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::domain::{GameInput, SessionInput, now};
+use crate::domain::{GameInput, RiotId, RiotTitle, SessionInput, now};
 
 /// 保存できなかった理由。`F` は、直してほしい項目。
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +26,13 @@ pub enum SessionField {
     Duration,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiotField {
+    Id,
+    Key,
+    Titles,
+}
+
 fn require<F>(valid: bool, field: F, message: &'static str) -> Result<(), Rejected<F>> {
     match valid {
         true => Ok(()),
@@ -33,11 +40,40 @@ fn require<F>(valid: bool, field: F, message: &'static str) -> Result<(), Reject
     }
 }
 
-/// Steamのゲームは、フォルダーがまだなくてもよい。
+/// `connected` なら、キーは保存してあるので、空のままでよい。
+pub fn check_riot(
+    id: &str,
+    key: &str,
+    titles: &[RiotTitle],
+    connected: bool,
+) -> Result<RiotId, Rejected<RiotField>> {
+    let id = RiotId::parse(id).ok_or(Rejected::Wrong(
+        RiotField::Id,
+        "Riot IDは「名前#JP1」の形で入力してください",
+    ))?;
+    require(
+        connected || !key.is_empty(),
+        RiotField::Key,
+        "APIキーを入力してください",
+    )?;
+    require(
+        key.is_empty() || (key.starts_with("RGAPI-") && key.is_ascii()),
+        RiotField::Key,
+        "APIキーは「RGAPI-」で始まります",
+    )?;
+    require(
+        !titles.is_empty(),
+        RiotField::Titles,
+        "取り込むゲームを選んでください",
+    )?;
+    Ok(id)
+}
+
+/// 起動のしかたが決まっているゲームは、フォルダーがまだなくてもよい。
 pub fn check_game(
     input: &GameInput,
     cover: Option<&Path>,
-    is_steam: bool,
+    has_launcher: bool,
 ) -> Result<(), Rejected<GameField>> {
     require(
         !input.title.is_empty(),
@@ -51,7 +87,7 @@ pub fn check_game(
     )?;
     if let Some(dir) = &input.install_dir {
         require(
-            is_steam || dir.is_dir(),
+            has_launcher || dir.is_dir(),
             GameField::Dir,
             "ゲームのフォルダーが見つかりません",
         )?;
@@ -135,5 +171,21 @@ mod tests {
         assert_eq!(session(now() - 3600, 3600), Ok(()));
         assert!(session(now() - 3600, 0).is_err());
         assert!(session(now() - 3600, 7200).is_err());
+    }
+
+    #[test]
+    fn a_riot_key_is_needed_only_the_first_time() {
+        let all = RiotTitle::ALL;
+        let wrong = |result: Result<RiotId, Rejected<RiotField>>| match result {
+            Err(Rejected::Wrong(field, _)) => Some(field),
+            _ => None,
+        };
+        let check = |id, key, connected| wrong(check_riot(id, key, &all, connected));
+        assert_eq!(check("名前", "RGAPI-1", false), Some(RiotField::Id));
+        assert_eq!(check("名前#JP1", "", false), Some(RiotField::Key));
+        assert_eq!(check("名前#JP1", "abc", true), Some(RiotField::Key));
+        assert_eq!(check("名前#JP1", "", true), None);
+        let none = check_riot("名前#JP1", "RGAPI-1", &[], false);
+        assert_eq!(wrong(none), Some(RiotField::Titles));
     }
 }

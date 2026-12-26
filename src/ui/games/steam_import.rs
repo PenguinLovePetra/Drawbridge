@@ -4,22 +4,20 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Toggled, UniformListScrollHandle,
-    Window, div, prelude::FluentBuilder as _, px, uniform_list,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::app::Library;
 use crate::domain::{SteamChoice, SteamChoices, SteamGame, format_duration, search_key};
 use crate::ui::components::layers::{open_dialog, show_toast};
 use crate::ui::components::{
-    Form, Scroll, Segment, Severity, TestId as _, TextInput, Toast, check_mark, h_flex, scrollbar,
+    Form, Scroll, Segment, Severity, TestId as _, TextInput, Toast, check_row, h_flex, scrollbar,
     segmented, tooltip, v_flex,
 };
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
-
-const ROW_HEIGHT: f32 = 40.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
@@ -268,38 +266,6 @@ impl SteamImport {
                     ))
             }))
     }
-}
-
-fn check_row(
-    id: impl Into<gpui::ElementId>,
-    label: SharedString,
-    checked: bool,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    let theme = theme(cx);
-    let hover = theme.control;
-    let ring = theme.focus_ring();
-    h_flex()
-        .id(id)
-        .role(Role::CheckBox)
-        .aria_label(label.clone())
-        .aria_toggled(match checked {
-            true => Toggled::True,
-            false => Toggled::False,
-        })
-        .tab_index(0)
-        .cursor_pointer()
-        .w_full()
-        .h(px(ROW_HEIGHT))
-        .flex_shrink_0()
-        .pl_2()
-        .pr_4()
-        .gap_3()
-        .rounded(px(theme.radius.control))
-        .hover(move |style| style.bg(hover))
-        .focus_visible(move |style| style.shadow(ring))
-        .child(check_mark(checked, cx))
-        .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
 fn message(text: SharedString, cx: &App) -> gpui::Div {

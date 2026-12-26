@@ -26,7 +26,9 @@ impl Effect {
     fn of(icon: Icon) -> Effect {
         match icon {
             Icon::Settings | Icon::SettingsFilled | Icon::ArrowSync | Icon::Add => Effect::Spin,
-            Icon::Games | Icon::GamesFilled | Icon::Edit | Icon::Delete => Effect::Wiggle,
+            Icon::Games | Icon::GamesFilled | Icon::Movies | Icon::Edit | Icon::Delete => {
+                Effect::Wiggle
+            }
             Icon::ArrowDownload | Icon::ChevronDown => Effect::Nudge(0., 1.),
             Icon::ArrowLeft | Icon::ChevronLeft => Effect::Nudge(-1., 0.),
             Icon::Play | Icon::ChevronRight => Effect::Nudge(1., 0.),

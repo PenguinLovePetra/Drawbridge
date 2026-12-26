@@ -1,19 +1,23 @@
 //! データの形と決まりごと。画面にも、保存のしかたにも、Windowsにも依存しない。
 
 mod activity;
+mod anime;
 mod game;
 mod input;
 mod record;
+mod riot;
 mod settings;
 mod steam;
 mod time;
 
 pub use activity::{Activity, LEVELS, day_of, first_of, play_level};
+pub use anime::{Anime, FoundAnime, Viewing, WatchStatus, viewing_seconds, visible_anime};
 pub use game::{
     Achievements, Game, SortKey, Stars, Status, merge_order, search_key, visible_games,
 };
 pub use input::{GameInput, SessionInput};
-pub use record::{MIN_SESSION, Memo, Session};
+pub use record::{MIN_SESSION, Memo, Session, Subject};
+pub use riot::{RiotId, RiotMatch, RiotTitle};
 pub use settings::{ListView, Motion, Settings};
 pub use steam::{Play, SteamChoice, SteamChoices, SteamGame, choices};
 pub use time::{

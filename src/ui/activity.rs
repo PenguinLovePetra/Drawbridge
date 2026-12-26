@@ -1,22 +1,24 @@
-//! すべてのゲームの、日ごとの記録。1年を見渡して、選んだ日に遊んだゲームを見せる。
+//! 棚にあるものすべての、日ごとの記録。1年を見渡して、選んだ日に遊んだゲームや、見たアニメを見せる。
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
-use super::{GamesPage, cover};
 use crate::app::Library;
-use crate::domain::{Activity, Game, duration_parts, format_duration};
+use crate::domain::{Activity, duration_parts, format_duration};
 use crate::ui::components::heatmap::{DayPicked, HeatMap, last_year};
 use crate::ui::components::motion::figure;
 use crate::ui::components::{
-    Anchor, Button, ButtonKind, CardShadows, Mark, Scroll, Select, TestId as _, h_flex, page,
-    scroll_area, v_flex,
+    Anchor, Button, ButtonKind, CardShadows, Mark, Scroll, Select, TestId as _, cover, h_flex,
+    page, scroll_area, v_flex,
 };
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
@@ -27,9 +29,26 @@ const ROW_HEIGHT: f32 = 58.;
 const VISIBLE_ROWS: f32 = 4.;
 const PADDING: f32 = 20.;
 
+/// 項目を開く処理。idと、カバーのあった場所を受け取る。
+type Open = Rc<dyn Fn(i64, Bounds<Pixels>, &mut Window, &mut App)>;
+
+type Back = Rc<dyn Fn(&mut Window, &mut App)>;
+/// 題名とカバー。
+type Item = (SharedString, Option<PathBuf>);
+
+/// 何の記録を見せるか。
+pub struct Shelf {
+    pub title: &'static str,
+    pub icon: Icon,
+    pub read: fn(&Library, &mut Context<Library>) -> Option<Activity>,
+    pub find: fn(&Library, i64) -> Option<Item>,
+    pub open: Open,
+    pub back: Back,
+}
+
 pub struct ActivityView {
     library: Entity<Library>,
-    page: WeakEntity<GamesPage>,
+    shelf: Shelf,
     activity: Activity,
     /// 日ごとに遊んだ秒数。
     days: BTreeMap<NaiveDate, i64>,
@@ -54,11 +73,7 @@ fn range_of(year: Option<i32>) -> (NaiveDate, NaiveDate) {
 }
 
 impl ActivityView {
-    pub fn new(
-        library: Entity<Library>,
-        page: WeakEntity<GamesPage>,
-        cx: &mut Context<Self>,
-    ) -> ActivityView {
+    pub fn new(library: Entity<Library>, shelf: Shelf, cx: &mut Context<Self>) -> ActivityView {
         let map = cx.new(|cx| HeatMap::new("year", cx));
         let subscriptions = [
             cx.observe(&library, |this, _, cx| this.reload(cx)),
@@ -70,7 +85,7 @@ impl ActivityView {
         ];
         let mut view = ActivityView {
             library,
-            page,
+            shelf,
             activity: Activity::default(),
             days: BTreeMap::new(),
             year: None,
@@ -87,7 +102,8 @@ impl ActivityView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let activity = self.library.update(cx, |library, cx| library.activity(cx));
+        let read = self.shelf.read;
+        let activity = self.library.update(cx, |library, cx| read(library, cx));
         if let Some(activity) = activity {
             self.days = activity.seconds_by_day();
             self.activity = activity;
@@ -117,7 +133,7 @@ impl ActivityView {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let page = self.page.clone();
+        let back = self.shelf.back.clone();
         h_flex()
             .w_full()
             .gap(px(10.))
@@ -126,16 +142,14 @@ impl ActivityView {
                     .kind(ButtonKind::Raised)
                     .icon(Icon::ArrowLeft)
                     .tooltip("戻る (Alt+←)")
-                    .on_click(move |_, window, cx| {
-                        page.update(cx, |page, cx| page.go_back(window, cx)).ok();
-                    }),
+                    .on_click(move |_, window, cx| back(window, cx)),
             )
             .child(
                 div()
                     .font(theme(cx).display.clone())
                     .title()
                     .pl_1()
-                    .child("プレイ記録"),
+                    .child(self.shelf.title),
             )
     }
 
@@ -201,17 +215,23 @@ impl ActivityView {
             .child(self.map.clone())
     }
 
-    fn render_game(&self, game: &Game, seconds: i64, cx: &Context<Self>) -> AnyElement {
-        let id = game.id;
+    fn render_item(
+        &self,
+        id: i64,
+        title: SharedString,
+        path: Option<&Path>,
+        seconds: i64,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = theme(cx);
         let (hover, pressed, ring) = (theme.control, theme.control_hover, theme.focus_ring());
         let place = Anchor::default();
-        let source = place.clone();
+        let (source, open) = (place.clone(), self.shelf.open.clone());
         h_flex()
             .id(("played", id as u64))
             .test_id(format!("played-{id}"))
             .role(Role::Button)
-            .aria_label(game.title.clone())
+            .aria_label(title.clone())
             .tab_index(0)
             .cursor_pointer()
             .h(px(ROW_HEIGHT))
@@ -221,12 +241,7 @@ impl ActivityView {
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(pressed))
             .focus_visible(move |style| style.shadow(ring))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let from = Some(source.bounds());
-                this.page
-                    .update(cx, |page, cx| page.open_detail(id, from, window, cx))
-                    .ok();
-            }))
+            .on_click(move |_, window, cx| open(id, source.bounds(), window, cx))
             .child(
                 div()
                     .relative()
@@ -234,7 +249,7 @@ impl ActivityView {
                     .w(px(32.))
                     .h(px(48.))
                     .child(place.marker())
-                    .child(cover(game, theme.radius.small.min(6.), false, cx)),
+                    .child(cover(path, None, theme.radius.small.min(6.), cx)),
             )
             .child(
                 div()
@@ -242,7 +257,7 @@ impl ActivityView {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(game.title.clone()),
+                    .child(title),
             )
             .child(
                 div()
@@ -258,7 +273,10 @@ impl ActivityView {
         let played = self.activity.games_on(self.selected);
         let rows: Vec<AnyElement> = played
             .into_iter()
-            .filter_map(|(id, seconds)| Some(self.render_game(library.game(id)?, seconds, cx)))
+            .filter_map(|(id, seconds)| {
+                let (title, path) = (self.shelf.find)(library, id)?;
+                Some(self.render_item(id, title, path.as_deref(), seconds, cx))
+            })
             .collect();
         let empty = rows.is_empty();
         let secondary = theme(cx).text_secondary;
@@ -283,7 +301,7 @@ impl ActivityView {
                     .pb_2()
                     .px_2()
                     .body_strong()
-                    .child(icon(Icon::Games, 18.).text_color(secondary))
+                    .child(icon(self.shelf.icon, 18.).text_color(secondary))
                     .child(day_title(self.selected)),
             )
             .child(

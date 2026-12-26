@@ -1,14 +1,15 @@
 //! ページの骨組み。見出しは上端に留まり、中身はその下をくぐる。
 
 use gpui::{
-    App, Bounds, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, linear_color_stop,
-    linear_gradient, px, size,
+    App, Bounds, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, px, size,
 };
 
-use super::h_flex;
 use super::scroll::{Scroll, scrollbar};
-use crate::ui::theme::theme;
+use super::{Anchor, TestId as _, h_flex, heading_mark};
+use crate::ui::icon::{Icon, icon};
+use crate::ui::theme::{TextRamp as _, theme};
 use crate::ui::{PAGE_MARGIN, TITLE_BAR_HEIGHT};
 
 const HEADER_HEIGHT: f32 = 52.;
@@ -64,6 +65,43 @@ pub fn page_header(content: impl IntoElement, scroll: Option<&Scroll>, cx: &App)
                 .px(px(PAGE_MARGIN))
                 .child(content),
         )
+}
+
+/// 押すとメニューが開く、一覧の見出し。
+pub fn title_menu(
+    title: &'static str,
+    glyph: Option<Svg>,
+    open: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = theme(cx);
+    let anchor = Anchor::default();
+    let (hover, ring) = (theme.control, theme.focus_ring());
+    let marker = anchor.marker();
+    h_flex()
+        .id("status")
+        .test_id("status")
+        .role(Role::Button)
+        .aria_label(format!("{title}。押すとステータスを選べます"))
+        .tab_index(0)
+        .cursor_pointer()
+        .relative()
+        .font(theme.display.clone())
+        .title()
+        .flex_shrink_0()
+        .h(px(40.))
+        .gap_2()
+        .px(px(10.))
+        .ml(px(-10.))
+        .rounded(px(theme.radius.control))
+        .hover(move |style| style.bg(hover))
+        .focus_visible(move |style| style.shadow(ring))
+        .on_click(move |_, window, cx| open(anchor.bounds(), window, cx))
+        .child(marker)
+        .children(heading_mark(cx))
+        .children(glyph)
+        .child(title)
+        .child(icon(Icon::ChevronDown, 16.).text_color(theme.text_secondary))
 }
 
 /// 全体がスクロールするページ。

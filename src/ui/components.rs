@@ -3,6 +3,7 @@
 mod button;
 mod calendar;
 mod choice;
+mod cover;
 pub mod heatmap;
 mod input;
 pub mod layers;
@@ -15,17 +16,19 @@ mod peek;
 mod rating;
 mod scroll;
 mod select;
+mod tilt;
 mod toast;
 
 pub use button::{Button, ButtonKind};
 pub use calendar::{Days, Turn, date_button, hover_day};
-pub use choice::{Segment, check_mark, segmented, setting_row};
+pub use choice::{Segment, check_item, check_row, segmented, setting_row};
+pub use cover::{CoverTile, LIST_TOP, TILE_PADDING, Tile, cover, pointer_in};
 pub use input::{InputEvent, TextInput};
 pub use layers::{Form, Layers};
 pub use lively::lively;
 pub use menu::MenuItem;
-pub use page::{PAGE_GAP, PAGE_TOP, page, page_header};
-pub use peek::Peek;
+pub use page::{PAGE_GAP, PAGE_TOP, page, page_header, title_menu};
+pub use peek::{Peek, Summary};
 pub use rating::{Rating, stars};
 pub use scroll::{Scroll, scroll_area, scrollbar};
 pub use select::Select;
@@ -35,10 +38,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Background, Bounds, Context, Div, FontWeight, Hsla,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Window, div, fill, pattern_slash, point, prelude::FluentBuilder as _, px, size,
-    white,
+    AnyElement, AnyView, App, AppContext as _, Background, Bounds, ClickEvent, Context, Div,
+    ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, KeyBinding, ParentElement as _,
+    Pixels, Render, SharedString, Styled as _, Window, div, fill, pattern_slash, point,
+    prelude::FluentBuilder as _, px, size, white,
 };
 
 use super::icon::{Icon, icon};
@@ -134,6 +137,55 @@ fn mark(mark: Mark, cx: &App) -> AnyElement {
             .child(round(8.).bg(accent))
             .into_any_element(),
     }
+}
+
+/// 見出しの付いたカード。並べると、同じ幅に広がる。
+pub fn section(
+    glyph: Icon,
+    title: &'static str,
+    action: Option<impl IntoElement>,
+    shadows: &CardShadows,
+    cx: &App,
+) -> Div {
+    shadows
+        .card(cx)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .flex_basis(px(340.))
+        .min_w_0()
+        .gap_3()
+        .p_5()
+        .child(
+            h_flex()
+                .h(px(36.))
+                .justify_between()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .body_strong()
+                        .child(icon(glyph, 18.).text_color(theme(cx).text_secondary))
+                        .child(title),
+                )
+                .children(action),
+        )
+}
+
+/// 記録を読むときに目立たないよう、その行にマウスを乗せるまでは薄くしておく。
+pub fn delete_button(
+    id: impl Into<ElementId>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    div()
+        .opacity(0.3)
+        .group_hover("record", |style| style.opacity(1.))
+        .child(
+            Button::new(id)
+                .kind(ButtonKind::Subtle)
+                .icon(Icon::Dismiss)
+                .tooltip("この記録を削除")
+                .on_click(on_click),
+        )
 }
 
 /// 浮いた面。輪郭、影、角の飾りはスタイルで決まるので、面を作るときは必ずこれを使う。

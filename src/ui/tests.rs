@@ -15,7 +15,10 @@ use super::theme::{styles, theme};
 use crate::app::Library;
 use crate::data::steam::Record;
 use crate::data::store::tests::{TestStore, input, played};
-use crate::domain::{Game, ListView, Motion, Play, SortKey, Status, SteamGame, day_of, now};
+use crate::domain::{
+    FoundAnime, Game, ListView, Motion, Play, SortKey, Status, SteamGame, Subject, WatchStatus,
+    day_of, now,
+};
 
 pub struct Ui {
     pub cx: VisualTestContext,
@@ -134,7 +137,9 @@ impl Ui {
 
     fn memos(&mut self, game_id: i64) -> Vec<String> {
         let library = self.library_entity();
-        let memos = library.update(&mut self.cx, |library, cx| library.memos(game_id, cx));
+        let memos = library.update(&mut self.cx, |library, cx| {
+            library.memos(Subject::Game(game_id), cx)
+        });
         let memos = memos.unwrap().into_iter();
         memos.map(|memo| memo.text).collect()
     }
@@ -211,7 +216,7 @@ async fn deleted_records_can_be_restored(cx: &mut TestAppContext) {
     library.update(&mut ui.cx, |library, cx| {
         library.prepare(cx, |store| {
             store.add_manual_session(1, &played(now() - 7200, 3600, "ボス戦"))?;
-            store.add_memo(1, now(), "第2章")
+            store.add_memo(Subject::Game(1), now(), "第2章")
         });
     });
     ui.click("game-1");
@@ -420,9 +425,9 @@ async fn works_without_a_mouse(cx: &mut TestAppContext) {
     ui.press("alt-left");
     assert_eq!(id(&mut ui), None);
 
-    // サイドバーの2つ、検索、見出し、並び順、プレイ記録、更新、その他の次が一覧。
+    // サイドバーの3つ、検索、見出し、並び順、プレイ記録、更新、その他の次が一覧。
     ui.click("nav-0");
-    ui.press("tab tab tab tab tab tab tab tab tab right enter");
+    ui.press("tab tab tab tab tab tab tab tab tab tab right enter");
     assert_eq!(id(&mut ui), Some(2));
 
     // ダイアログの中では、Tabで外へ出ない。
@@ -446,7 +451,7 @@ async fn each_style_has_its_own_colors(cx: &mut TestAppContext) {
             .update(|_, cx| (theme(cx).style.key.clone(), theme(cx).color.to_owned()))
     };
     assert_eq!(look(&mut ui).1, "dark", "前のバージョンの設定を使う");
-    ui.click("nav-1");
+    ui.click("nav-2");
     // どのスタイルでも、そのスタイルの色だけを選べる。
     for style in styles() {
         ui.click("theme-style");
@@ -549,4 +554,73 @@ async fn resting_on_a_cover_shows_its_details(cx: &mut TestAppContext) {
     assert!(!ui.exists("peek"), "開いたら消える");
     wait(&mut ui, 2000);
     assert!(!ui.exists("peek"));
+}
+
+#[gpui::test]
+async fn anime_is_recorded_episode_by_episode(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, &[]).await;
+    ui.click("nav-1");
+    ui.click("welcome-anime");
+    ui.press("escape");
+    let library = ui.library_entity();
+    let found = FoundAnime {
+        anilist_id: 1,
+        title: "アニメA".into(),
+        thumbnail_url: String::new(),
+        cover_url: String::new(),
+        format: "TV",
+        episodes: Some(3),
+        minutes: Some(24),
+        season: "2026年秋".into(),
+        studio: "スタジオ".into(),
+    };
+    library.update(&mut ui.cx, |library, cx| {
+        assert_eq!(library.add_anime(std::slice::from_ref(&found), cx), 1);
+        assert_eq!(library.add_anime(&[found], cx), 0, "二重には加えない");
+    });
+    let state =
+        |ui: &mut Ui| ui.library(|library| (library.anime()[0].watched, library.anime()[0].status));
+    ui.click("anime-1");
+    ui.click("watched");
+    assert_eq!(state(&mut ui), (1, WatchStatus::Watching));
+    ui.click("episode-more");
+    ui.click("episode-less");
+    assert_eq!(state(&mut ui), (1, WatchStatus::Watching));
+    ui.click("anime-status");
+    ui.click("menu-見終わった");
+    assert_eq!(state(&mut ui), (3, WatchStatus::Finished));
+    ui.click("watched");
+    assert_eq!(state(&mut ui).0, 3, "最後まで見たら、もう増えない");
+    ui.type_into("memo", "よかった");
+    ui.click("save-memo");
+    let subject = Subject::Anime(1);
+    let memos = library.update(&mut ui.cx, |library, cx| library.memos(subject, cx));
+    assert_eq!(memos.unwrap()[0].text, "よかった");
+
+    ui.click("back");
+    ui.click("anime-activity");
+    assert!(ui.exists("played-1"), "今日見たものとして出る");
+    ui.press("alt-left");
+    ui.click("anime-1");
+    ui.click("anime-more");
+    ui.click("menu-削除");
+    ui.click("ok");
+    assert!(ui.library(|library| library.anime().is_empty()));
+    assert!(ui.exists("welcome-anime"));
+}
+
+/// 正しい入力は、Windowsに鍵を保存して通信を始めるので、ここでは試さない。
+#[gpui::test]
+async fn riot_needs_an_id_and_a_key(cx: &mut TestAppContext) {
+    let mut ui = Ui::open(cx, &[]).await;
+    ui.click("nav-2");
+    ui.click("riot");
+    ui.type_into("riot-id", "名前だけ");
+    ui.click("ok");
+    assert!(ui.exists("riot-id"), "直すまで閉じない");
+    ui.type_into("riot-id", "名前#JP1");
+    ui.type_into("riot-key", "鍵ではない文字");
+    ui.click("ok");
+    assert!(ui.exists("riot-id"));
+    assert!(ui.library(|library| library.riot_id().is_none()));
 }

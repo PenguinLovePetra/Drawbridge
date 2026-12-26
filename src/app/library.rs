@@ -11,14 +11,15 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use sysinfo::System;
 
 use super::check::{GameField, Rejected, SessionField, check_game, check_session};
+use super::riot::RiotImport;
 use super::tracker::{self, Event, Tracker};
 use crate::data::processes::{self, Process};
 use crate::data::steam::Record;
 use crate::data::store::{self, Store};
 use crate::data::{launch, steam};
 use crate::domain::{
-    Activity, Game, GameInput, Memo, Session, SessionInput, Settings, Stars, Status, SteamChoice,
-    SteamChoices, SteamGame, choices, day_of, now,
+    Activity, Anime, Game, GameInput, Memo, Session, SessionInput, Settings, Stars, Status,
+    SteamChoice, SteamChoices, SteamGame, Subject, choices, day_of, now,
 };
 
 /// Steamから取り込むとき、同時に変換するカバー画像の数。
@@ -40,12 +41,16 @@ pub enum LibraryEvent {
     },
     /// Drawbridgeを閉じていた間などのプレイを、Steamの記録から履歴に加えた。
     PlaysImported(usize),
+    /// Riot Gamesの対戦を履歴に加えた。
+    MatchesImported(usize),
     Error(String),
 }
 
 pub struct Library {
     store: Store,
     games: Vec<Game>,
+    pub(super) anime: Vec<Anime>,
+    pub(super) riot: RiotImport,
     settings: Settings,
     tracker: Tracker,
     /// 5秒ごとの確認で同じエラーを出し続けないための印。
@@ -59,18 +64,23 @@ impl EventEmitter<LibraryEvent> for Library {}
 impl Library {
     pub fn open(cx: &mut App) -> Result<Entity<Library>> {
         let library = Library::with_store(Store::open_default()?, cx)?;
-        library.update(cx, |library, cx| library.catch_up_with_steam(cx));
+        library.update(cx, |library, cx| {
+            library.catch_up_with_steam(cx);
+            library.import_from_riot(false, cx);
+        });
         Ok(library)
     }
 
     pub fn with_store(store: Store, cx: &mut App) -> Result<Entity<Library>> {
         let tracker = Tracker::new(&store, now())?;
-        let games = store.games()?;
+        let (games, anime) = (store.games()?, store.anime()?);
         let settings = Settings::load(&store.settings()?);
         let system = System::new()?;
         Ok(cx.new(|cx| Library {
             store,
             games,
+            anime,
+            riot: RiotImport::default(),
             settings,
             tracker,
             tracking_failed: false,
@@ -118,28 +128,37 @@ impl Library {
     }
 
     /// DBを変更し、一覧を読み直して画面に反映する。失敗は通知として表示される。
-    fn edit<T>(
+    pub(super) fn edit<T>(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&Store) -> Result<T>,
     ) -> Option<T> {
         let result = change(&self.store).and_then(|value| {
             self.games = self.store.games()?;
+            self.anime = self.store.anime()?;
             Ok(value)
         });
         cx.notify();
         self.report(result, cx)
     }
 
-    fn report<T>(&self, result: Result<T>, cx: &mut Context<Self>) -> Option<T> {
+    pub(super) fn report<T>(&self, result: Result<T>, cx: &mut Context<Self>) -> Option<T> {
         result
             .map_err(|error| cx.emit(LibraryEvent::Error(format!("{error:#}"))))
             .ok()
     }
 
     /// 読むだけのもの。読めなかったら、通知を出して `None` を返す。
-    fn read<T>(&self, cx: &mut Context<Self>, read: impl FnOnce(&Store) -> Result<T>) -> Option<T> {
+    pub(super) fn read<T>(
+        &self,
+        cx: &mut Context<Self>,
+        read: impl FnOnce(&Store) -> Result<T>,
+    ) -> Option<T> {
         self.report(read(&self.store), cx)
+    }
+
+    pub(super) fn store(&self) -> &Store {
+        &self.store
     }
 
     // ---- 設定 ----
@@ -176,8 +195,8 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Result<(), Rejected<GameField>> {
         let known = id.and_then(|id| self.game(id));
-        let is_steam = known.is_some_and(|game| game.steam_appid.is_some());
-        check_game(input, cover.as_deref(), is_steam)?;
+        let has_launcher = known.is_some_and(Game::has_launcher);
+        check_game(input, cover.as_deref(), has_launcher)?;
         let saved = self.edit(cx, |store| match id {
             Some(id) => store.update_game(id, input).map(|()| id),
             None => store.add_game(input),
@@ -221,15 +240,18 @@ impl Library {
     }
 
     pub fn delete_game(&mut self, id: i64, cx: &mut Context<Self>) {
-        let appid = self.game(id).and_then(|game| game.steam_appid);
+        let known = self.game(id).map(|game| (game.steam_appid, game.riot));
+        let (appid, riot) = known.unwrap_or_default();
         if self.edit(cx, |store| store.delete_game(id)).is_some() {
             self.tracker.forget(id);
-            // 更新したときに、また現れないようにする。
-            if let Some(appid) = appid {
-                self.change_settings(cx, |settings| {
-                    settings.hidden.insert(appid);
-                });
+            if riot.is_some() {
+                self.riot = RiotImport::default();
             }
+            // 更新したときに、また現れないようにする。
+            self.change_settings(cx, |settings| {
+                settings.hidden.extend(appid);
+                settings.riot_titles.retain(|&title| Some(title) != riot);
+            });
         }
     }
 
@@ -266,24 +288,25 @@ impl Library {
     }
 
     /// 新しい順。
-    pub fn memos(&self, game_id: i64, cx: &mut Context<Self>) -> Option<Vec<Memo>> {
-        self.read(cx, |store| store.memos(game_id))
+    pub fn memos(&self, subject: Subject, cx: &mut Context<Self>) -> Option<Vec<Memo>> {
+        self.read(cx, |store| store.memos(subject))
     }
 
     /// 保存できたら `true`。
-    pub fn add_memo(&mut self, game_id: i64, text: &str, cx: &mut Context<Self>) -> bool {
-        self.edit(cx, |store| store.add_memo(game_id, now(), text))
+    pub fn add_memo(&mut self, subject: Subject, text: &str, cx: &mut Context<Self>) -> bool {
+        self.edit(cx, |store| store.add_memo(subject, now(), text))
             .is_some()
     }
 
     /// 削除できたら `true`。
-    pub fn delete_memo(&mut self, id: i64, cx: &mut Context<Self>) -> bool {
-        self.edit(cx, |store| store.delete_memo(id)).is_some()
+    pub fn delete_memo(&mut self, subject: Subject, id: i64, cx: &mut Context<Self>) -> bool {
+        self.edit(cx, |store| store.delete_memo(subject, id))
+            .is_some()
     }
 
-    pub fn restore_memo(&mut self, game_id: i64, memo: &Memo, cx: &mut Context<Self>) {
+    pub fn restore_memo(&mut self, subject: Subject, memo: &Memo, cx: &mut Context<Self>) {
         self.edit(cx, |store| {
-            store.add_memo(game_id, memo.created_at, &memo.text)
+            store.add_memo(subject, memo.created_at, &memo.text)
         });
     }
 
@@ -301,7 +324,13 @@ impl Library {
     // ---- Steam ----
 
     pub fn is_refreshing(&self) -> bool {
-        self.refreshing
+        self.refreshing || self.riot_progress().is_some()
+    }
+
+    /// ゲームの情報を、読める所すべてから読み直す。
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_from_steam(cx);
+        self.import_from_riot(true, cx);
     }
 
     /// Steamの情報を読み直し、新しく入れたゲームを加え、プレイ時間を合わせる。
@@ -554,6 +583,14 @@ impl Library {
                 .iter()
                 .try_for_each(|&id| store.set_status(id, Status::Playing))
         });
+        // 対戦の結果は、ゲームを閉じた後なら揃っている。
+        let riot_ended = events.iter().any(|event| match event {
+            Event::Ended { game_id, .. } => self.game(*game_id).is_some_and(|g| g.riot.is_some()),
+            Event::Started(_) => false,
+        });
+        if riot_ended {
+            self.import_from_riot(false, cx);
+        }
         for event in events {
             let title = |id| self.game(id).map(|game| game.title.clone());
             match event {

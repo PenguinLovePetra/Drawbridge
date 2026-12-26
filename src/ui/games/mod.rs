@@ -1,45 +1,47 @@
 //! ゲームのページ。一覧、絞り込み、並べ替え、詳細を1つにまとめる。
 
-mod activity;
 mod detail;
 mod forms;
 mod grid;
 mod history;
 mod reorder;
+mod riot_form;
 mod steam_import;
 mod table;
-mod tilt;
 
 pub use forms::open_add_form;
+pub use riot_form::open_riot_form;
 pub use steam_import::open_steam_import;
 
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity,
-    ExternalPaths, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, NavigationDirection, ObjectFit, ParentElement as _, Pixels, Point,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, Svg, UniformListScrollHandle, Window, deferred, div, img, point,
-    prelude::FluentBuilder as _, px, rgb, size, uniform_list,
+    ExternalPaths, FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, NavigationDirection, ParentElement as _, Pixels, Point, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Svg,
+    UniformListScrollHandle, Window, deferred, div, point, px, rgb, size, uniform_list,
 };
 
 use super::PAGE_MARGIN;
+use super::activity::{ActivityView, Shelf};
+use super::components;
 use super::components::layers::{confirm, open_menu, show_toast};
 use super::components::motion::{entrance, rise};
 use super::components::{
-    Anchor, Button, ButtonKind, Mark, MenuItem, PAGE_TOP, Peek, Scroll, Select, Severity,
-    TestId as _, Toast, card, h_flex, heading_mark, page_header, scrollbar, stars, surface, v_flex,
+    Anchor, Button, ButtonKind, LIST_TOP, Mark, MenuItem, PAGE_TOP, Peek, Scroll, Select, Severity,
+    Summary, TILE_PADDING, Tile, Toast, card, h_flex, page_header, scrollbar, surface, title_menu,
+    v_flex,
 };
 use super::icon::{Icon, icon};
 use super::theme::{TextRamp as _, theme};
 use crate::app::Library;
 use crate::domain::{
-    Game, ListView, SortKey, Stars, Status, format_date, format_duration, visible_games,
+    Game, ListView, SortKey, Status, Subject, format_date, format_duration, visible_games,
 };
-use activity::ActivityView;
 use detail::DetailView;
 use reorder::{Dragged, Reorder};
 
@@ -204,8 +206,24 @@ impl GamesPage {
     pub fn open_activity(&mut self, cx: &mut Context<Self>) {
         self.detail = None;
         let library = self.library.clone();
-        let page = cx.weak_entity();
-        self.activity = Some(cx.new(|cx| ActivityView::new(library, page, cx)));
+        let (page, back) = (cx.weak_entity(), cx.weak_entity());
+        let shelf = Shelf {
+            title: "プレイ記録",
+            icon: Icon::Games,
+            read: Library::activity,
+            find: |library, id| {
+                let game = library.game(id)?;
+                Some((game.title.clone().into(), game.cover_path.clone()))
+            },
+            open: Rc::new(move |id, from, window, cx| {
+                page.update(cx, |page, cx| page.open_detail(id, Some(from), window, cx))
+                    .ok();
+            }),
+            back: Rc::new(move |window, cx| {
+                back.update(cx, |page, cx| page.go_back(window, cx)).ok();
+            }),
+        };
+        self.activity = Some(cx.new(|cx| ActivityView::new(library, shelf, cx)));
         cx.notify();
     }
 
@@ -284,49 +302,26 @@ impl GamesPage {
     fn render_peek(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
         let (id, memo) = self.peeked.as_ref()?;
         let game = self.library.read(cx).game(*id)?;
-        let theme = theme(cx);
-        let fact = |glyph: Icon, text: String| {
-            h_flex()
-                .gap_2()
-                .child(icon(glyph, 16.).text_color(theme.text_secondary))
-                .child(text)
+        let mut facts = Vec::new();
+        if game.total_seconds > 0 {
+            facts.push((Icon::Clock, format_duration(game.total_seconds)));
+        }
+        if let Some(time) = game.last_played {
+            facts.push((Icon::Calendar, format_date(time)));
+        }
+        if let Some(found) = game.achievements {
+            let text = format!("{} / {}", found.unlocked, found.total);
+            facts.push((Icon::Certificate, text));
+        }
+        let summary = Summary {
+            title: game.title.clone().into(),
+            glyph: status_glyph(game.status, 16., cx),
+            status: game.status.label(),
+            rating: game.rating,
+            facts,
+            memo: memo.clone(),
         };
-        let content = v_flex()
-            .gap(px(10.))
-            .child(div().body_strong().line_clamp(3).child(game.title.clone()))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(status_glyph(game.status, 16., cx))
-                    .child(game.status.label())
-                    .child(div().flex_1())
-                    .when(game.rating > Stars::default(), |this| {
-                        this.child(stars(game.rating, 15., cx))
-                    }),
-            )
-            .children(
-                (game.total_seconds > 0)
-                    .then(|| fact(Icon::Clock, format_duration(game.total_seconds))),
-            )
-            .children(
-                game.last_played
-                    .map(|time| fact(Icon::Calendar, format_date(time))),
-            )
-            .children(game.achievements.map(|found| {
-                let text = format!("{} / {}", found.unlocked, found.total);
-                fact(Icon::Certificate, text)
-            }))
-            .children(memo.clone().map(|memo| {
-                div()
-                    .pt(px(10.))
-                    .border_t_1()
-                    .border_color(theme.divider)
-                    .text_color(theme.text_secondary)
-                    .line_clamp(4)
-                    .child(memo)
-            }));
-        self.peek
-            .render(content.test_id("peek").into_any_element(), window, cx)
+        self.peek.render(summary, window, cx)
     }
 
     fn visible(&self, cx: &App) -> Vec<usize> {
@@ -364,7 +359,9 @@ impl GamesPage {
                     cx,
                     |this| &mut this.peek,
                     move |this, cx| {
-                        let memos = this.library.update(cx, |library, cx| library.memos(id, cx));
+                        let memos = this
+                            .library
+                            .update(cx, |library, cx| library.memos(Subject::Game(id), cx));
                         let last = memos.and_then(|memos| Some(memos.first()?.text.clone().into()));
                         this.peeked = Some((id, last));
                     },
@@ -416,7 +413,7 @@ impl GamesPage {
 
     fn columns(&self, window: &Window) -> usize {
         match self.mode {
-            ListView::Grid => grid::Tile::fit(window).columns,
+            ListView::Grid => Tile::fit(window).columns,
             ListView::Table => 1,
         }
     }
@@ -457,7 +454,7 @@ impl GamesPage {
     /// その行がすべて見えるように、いまの場所からいちばん少なく動かした先。
     fn scroll_to_show(&self, row: usize, window: &Window) -> f32 {
         let (top, height) = match self.mode {
-            ListView::Grid => (grid::LIST_TOP, grid::Tile::fit(window).row_height()),
+            ListView::Grid => (LIST_TOP, Tile::fit(window).row_height()),
             ListView::Table => (0., table::ROW_HEIGHT),
         };
         let start = row as f32 * height;
@@ -533,39 +530,12 @@ impl GamesPage {
 
     /// 見出しを押すと、どのステータスのゲームを見るかを選べる。
     fn render_heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let anchor = Anchor::default();
-        let (hover, ring) = (theme.control, theme.focus_ring());
-        let title = status_title(self.status);
-        h_flex()
-            .id("status")
-            .test_id("status")
-            .role(Role::Button)
-            .aria_label(format!("{title}。押すとステータスを選べます"))
-            .tab_index(0)
-            .cursor_pointer()
-            .relative()
-            .font(theme.display.clone())
-            .title()
-            .flex_shrink_0()
-            .h(px(40.))
-            .gap_2()
-            .px(px(10.))
-            .ml(px(-10.))
-            .rounded(px(theme.radius.control))
-            .hover(move |style| style.bg(hover))
-            .focus_visible(move |style| style.shadow(ring))
-            .on_click({
-                let anchor = anchor.clone();
-                cx.listener(move |this, _, window, cx| {
-                    this.open_status_menu(anchor.bounds(), window, cx);
-                })
-            })
-            .child(anchor.marker())
-            .children(heading_mark(cx))
-            .children(self.status.map(|status| status_glyph(status, 22., cx)))
-            .child(title)
-            .child(icon(Icon::ChevronDown, 16.).text_color(theme.text_secondary))
+        let glyph = self.status.map(|status| status_glyph(status, 22., cx));
+        let view = cx.entity();
+        let open = move |anchor: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| this.open_status_menu(anchor, window, cx));
+        };
+        title_menu(status_title(self.status), glyph, open, cx)
     }
 
     fn open_status_menu(
@@ -631,9 +601,9 @@ impl GamesPage {
                     .kind(ButtonKind::Subtle)
                     .icon(Icon::ArrowSync)
                     .spinning(refreshing)
-                    .tooltip("Steamの情報を更新")
+                    .tooltip("ゲームの情報を更新")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.library.update(cx, Library::refresh_from_steam);
+                        this.library.update(cx, Library::refresh);
                     })),
             )
             .child(
@@ -660,7 +630,7 @@ impl GamesPage {
                 .checked(mode == self.mode)
                 .on_click(move |_, cx| view.update(cx, |this, cx| this.set_mode(mode, cx)))
         };
-        let (import, add) = (self.library.clone(), self.library.clone());
+        let [import, riot, add] = [(); 3].map(|()| self.library.clone());
         let items = vec![
             mode("カバーで表示", ListView::Grid),
             mode("表で表示", ListView::Table),
@@ -668,6 +638,9 @@ impl GamesPage {
             MenuItem::new("Steamのゲームを選んで追加")
                 .icon(Icon::ArrowDownload)
                 .on_click(move |window, cx| open_steam_import(import.clone(), window, cx)),
+            MenuItem::new("LoLとTFTの記録を取り込む")
+                .icon(Icon::Trophy)
+                .on_click(move |window, cx| open_riot_form(riot.clone(), window, cx)),
             MenuItem::new("ゲームを手動で追加")
                 .icon(Icon::Add)
                 .on_click(move |window, cx| open_add_form(add.clone(), None, window, cx)),
@@ -722,7 +695,7 @@ impl GamesPage {
         // 見えている行だけを描画するので、本数が増えても重くならない。
         let list = match self.mode {
             ListView::Grid => {
-                let tile = grid::Tile::fit(window);
+                let tile = Tile::fit(window);
                 let rows = visible.len().div_ceil(tile.columns);
                 uniform_list(
                     "games",
@@ -731,8 +704,8 @@ impl GamesPage {
                         this.render_tiles(range, &visible, tile, cursor, cx)
                     }),
                 )
-                .pt(px(grid::LIST_TOP))
-                .pb(px(PAGE_MARGIN - grid::PADDING))
+                .pt(px(LIST_TOP))
+                .pb(px(PAGE_MARGIN - TILE_PADDING))
             }
             ListView::Table => uniform_list(
                 "games",
@@ -915,29 +888,7 @@ fn confirm_delete(library: &Entity<Library>, id: i64, window: &mut Window, cx: &
     );
 }
 
-/// カバー画像。親の大きさいっぱいに広がる。
 fn cover(game: &Game, radius: f32, show_title: bool, cx: &App) -> Div {
-    let theme = theme(cx);
-    // 画像を読み込んでいる間も、場所が分かるように下地を塗る。
-    let frame = h_flex()
-        .size_full()
-        .justify_center()
-        .rounded(px(radius))
-        .bg(theme.page.blend(theme.control_hover));
-    match &game.cover_path {
-        Some(path) => frame.child(
-            img(path.clone())
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .rounded(px(radius)),
-        ),
-        None => frame
-            .p_3()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_secondary)
-            .text_center()
-            .when(show_title, |this| {
-                this.child(div().line_clamp(4).child(game.title.clone()))
-            }),
-    }
+    let title = show_title.then_some(game.title.as_str());
+    components::cover(game.cover_path.as_deref(), title, radius, cx)
 }
