@@ -11,11 +11,13 @@ use gpui::{
 };
 
 use super::anime::{self, AnimePage};
+use super::components::glass::{Pane, Touch};
 use super::components::layers::{self, FocusNext, FocusPrevious, has_modal, show_toast};
 use super::components::motion::{Glider, Sweep, rise, sweep};
 use super::components::palette::{self, PaletteItem};
 use super::components::{
-    Anchor, Button, Layers, Severity, TestId as _, Toast, h_flex, lively, survey, tooltip, v_flex,
+    Anchor, Button, Layers, Severity, TestId as _, Toast, glass, h_flex, lively, surface, survey,
+    tooltip, v_flex,
 };
 use super::effects::set_motion;
 use super::games::{self, GamesPage};
@@ -152,9 +154,15 @@ impl AppView {
     }
 
     fn render_sidebar(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        const PADDING: f32 = 10.;
         let theme = theme(cx);
         let compact = compact(window);
+        let glass = theme.is_glass();
+        // ガラスの板は、ウィンドウの縁から離して浮かべる。角の丸みは、中の項目と中心を揃える。
+        let (padding, float) = match (glass, compact) {
+            (false, _) => (10., 0.),
+            (true, false) => (18., 10.),
+            (true, true) => (12., 6.),
+        };
         let selected = Anchor::default();
         let survey = theme.is_survey();
         let item = |page: Page| {
@@ -194,6 +202,11 @@ impl AppView {
                     this.open_page(page, window, cx);
                 }))
                 .when(active, |this| this.child(selected.marker()))
+                .children(glass.then(|| Touch {
+                    id: page.label().into(),
+                    radius: theme.radius.control,
+                    rim: 0.,
+                }))
                 .child(lively(
                     icon(glyph, 20.).text_color(color),
                     page.icon(),
@@ -232,22 +245,33 @@ impl AppView {
             .flex_shrink_0()
             .w(px(page_left(window)))
             .h_full()
-            .px(px(PADDING))
-            .pb(px(PADDING))
+            .px(px(padding))
+            .pb(px(padding))
             .gap_1()
-            .border_r_1()
-            .border_color(match theme.dark {
-                true => theme.stroke,
-                false => theme.divider,
+            .map(|this| match glass {
+                true => {
+                    let radius = theme.radius.control + padding - float;
+                    let slab = surface(theme.rail, radius, 24., cx)
+                        .absolute()
+                        // 隣のページは後から描くので、そこまで届く影は、縁で切れて線に見える。
+                        .shadow(theme.shadow(5.));
+                    this.pt(px(float / 2.)).child(slab.inset(px(float)))
+                }
+                false => this
+                    .border_r_1()
+                    .border_color(match theme.dark {
+                        true => theme.stroke,
+                        false => theme.divider,
+                    })
+                    .bg(theme.rail)
+                    .shadow(theme.shadow(12.)),
             })
-            .bg(theme.rail)
-            .shadow(theme.shadow(12.))
             .children(survey::rail_backdrop(cx))
             .child(glider("nav-highlight", theme.accent_soft))
-            .child(
+            .children((!glass).then(|| {
                 // 暗いサイドバーでは、選択を示す黒い線が沈んでしまう。
-                glider("nav-line", if survey { theme.accent } else { theme.mark }).line(),
-            )
+                glider("nav-line", if survey { theme.accent } else { theme.mark }).line()
+            }))
             .child(logo)
             .children(features)
             .child(div().flex_1())
@@ -299,10 +323,21 @@ fn search_button(cx: &App) -> impl IntoElement + use<> {
         .px_4()
         .gap_3()
         .rounded(px(theme.radius.pill))
-        .border_1()
-        .border_color(theme.stroke)
-        .bg(theme.button_if_solid())
+        .relative()
         .shadow(theme.shadow(16.))
+        .map(|this| match theme.is_glass() {
+            true => this
+                .child(glass::pane(theme.radius.pill, Pane::at(16.)))
+                .child(Touch {
+                    id: "search".into(),
+                    radius: theme.radius.pill,
+                    rim: 0.,
+                }),
+            false => this
+                .border_1()
+                .border_color(theme.stroke)
+                .bg(theme.button_if_solid()),
+        })
         .text_color(theme.text_secondary)
         .hover(move |style| style.bg(hover))
         .focus_visible(move |style| style.shadow(ring))
@@ -539,6 +574,7 @@ fn window_frame(
         .bg(theme.page)
         .text_color(theme.text)
         .children(survey::backdrop(cx))
+        .children(glass::backdrop(cx))
         .on_action(|_: &FocusNext, window, cx| layers::focus_next(window, cx))
         .on_action(|_: &FocusPrevious, window, cx| layers::focus_previous(window, cx))
         .children(sidebar)

@@ -27,7 +27,7 @@ const PRINT: &str = "'Noto Sans JP','Yu Gothic UI','Meiryo'";
 const INK: &str = "#33302b";
 /// 札の文字と帯の色。
 const PANEL_INK: &str = "#141618";
-/// 札の上の帯の太さ。ピンがこの中に収まる。
+/// 札の上の帯の太さ。
 const BAND: f32 = 22.;
 
 /// 紙の上に、決まった大きさで並べたもの。ピンの場所には関係しない。
@@ -38,7 +38,7 @@ pub struct Sheet {
     /// 度。
     lean: f32,
     face: Face,
-    look: BoardLook,
+    pub look: BoardLook,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +102,7 @@ impl Sheet {
                 let picture = picture.map(|picture| (picture.small.clone(), height_of(picture)));
                 let title = wrap(title, (inner - 4.) / TITLE.0, 3);
                 let shown = picture.as_ref().map_or(0., |(_, height)| height + 8.);
-                let height = LINK_TOP + shown + title.len() as f32 * TITLE.1 + 30.;
+                let height = link_top(look) + shown + title.len() as f32 * TITLE.1 + 30.;
                 let face = Face::Link {
                     picture,
                     site: site_of(url).to_owned(),
@@ -114,7 +114,7 @@ impl Sheet {
             Scrap::Note { text, paper } => {
                 let (width, inset) = NOTE;
                 let text = wrap(text, (width - inset * 2.) / WRITING.0, 12);
-                let height = (NOTE_TOP + text.len() as f32 * WRITING.1 + 18.).max(150.);
+                let height = (note_top(look) + text.len() as f32 * WRITING.1 + 18.).max(150.);
                 (
                     width,
                     height,
@@ -130,7 +130,7 @@ impl Sheet {
             height,
             lean: match look {
                 BoardLook::Paper => lean(item.id),
-                BoardLook::Panel => 0.,
+                BoardLook::Panel | BoardLook::Glass => 0.,
             },
             face,
             look,
@@ -143,6 +143,15 @@ impl Sheet {
         Extent {
             min: Spot::new(-half, -PIN_INSET),
             max: Spot::new(half, self.height - PIN_INSET),
+        }
+    }
+
+    /// 角の丸み。
+    pub fn radius(&self) -> f32 {
+        match self.look {
+            BoardLook::Paper => 1.5,
+            BoardLook::Panel => 4.,
+            BoardLook::Glass => 16.,
         }
     }
 
@@ -213,29 +222,46 @@ impl Sheet {
             Face::Link { .. } => "#f3f0e6",
             Face::Note { paper, .. } => paper_color(*paper),
         };
-        let panel = self.look == BoardLook::Panel;
-        let radius = if panel { 4. } else { 1.5 };
+        let radius = self.radius();
         let sheet = |fill: &str| {
             format!(
                 "<rect width='{paper_width}' height='{paper_height}' rx='{radius}' fill='{fill}'/>"
             )
         };
-        match panel {
-            // 白い札。上の帯の色で、何の札かが分かる。
-            true => {
-                let band = match &self.face {
-                    Face::Photo { .. } | Face::Link { .. } => PANEL_INK,
-                    Face::Note { .. } => fill,
+        match self.look {
+            // 白い札。上の帯に、何の札かを書く。
+            BoardLook::Panel => {
+                let (band, ink, name) = match &self.face {
+                    Face::Photo { .. } => (PANEL_INK, "#fff", "IMAGE"),
+                    Face::Link { video: true, .. } => (PANEL_INK, "#fff", "VIDEO"),
+                    Face::Link { .. } => (PANEL_INK, "#fff", "LINK"),
+                    Face::Note { .. } => (fill, PANEL_INK, "MEMO"),
                 };
                 let _ = write!(
                     svg,
                     "{}<path d='M0 {BAND}V{radius}Q0 0 {radius} 0H{}Q{paper_width} 0 {paper_width} \
-                     {radius}V{BAND}Z' fill='{band}'/>",
+                     {radius}V{BAND}Z' fill='{band}'/>\
+                     <rect x='10' y='8' width='3' height='7' fill='{ink}'/>\
+                     <text x='18' y='15' font-size='10' letter-spacing='1.2' font-weight='700' \
+                     font-family=\"Bahnschrift,{PRINT}\" fill='{ink}'>{name}</text>",
                     sheet("#f6f7f7"),
                     paper_width - radius,
                 );
             }
-            false => {
+            // ガラスは後ろに描いてあるので、色だけを薄く重ねる。
+            BoardLook::Glass => {
+                if let Face::Note { paper, .. } = &self.face {
+                    // 紙の淡い色を透かすと濁るので、濃い色ガラスにする。
+                    let tint = match paper {
+                        Paper::Yellow => "#c27a00",
+                        Paper::Pink => "#d6246e",
+                        Paper::Blue => "#0f86e0",
+                        Paper::Green => "#0b9a63",
+                    };
+                    let _ = write!(svg, "<g opacity='.58'>{}</g>", sheet(tint));
+                }
+            }
+            BoardLook::Paper => {
                 svg += &sheet(fill);
                 svg += &sheet("url(#paper)");
             }
@@ -260,7 +286,7 @@ impl Sheet {
                 video,
             } => {
                 let inset = LINK.1;
-                let mut top = LINK_TOP;
+                let mut top = link_top(self.look);
                 if let Some((_, height)) = shown {
                     self.push_picture(&mut svg, picture, (inset, top), *height);
                     if *video {
@@ -278,10 +304,10 @@ impl Sheet {
             }
             Face::Note { text, .. } => {
                 for (ix, line) in text.iter().enumerate() {
-                    let at = (NOTE.1, NOTE_TOP + ix as f32 * WRITING.1 + 15.);
+                    let at = (NOTE.1, note_top(self.look) + ix as f32 * WRITING.1 + 15.);
                     push_text(&mut svg, line, at, WRITING.0, Pen::Hand, self.look);
                 }
-                if panel {
+                if self.look != BoardLook::Paper {
                     svg += "</g></svg>";
                     return svg;
                 }
@@ -312,7 +338,7 @@ impl Sheet {
         let place = format!("x='{x}' y='{y}' width='{width}' height='{height}'");
         let gloss = match self.look {
             BoardLook::Paper => format!("<rect {place} fill='url(#gloss)'/>"),
-            BoardLook::Panel => String::new(),
+            BoardLook::Panel | BoardLook::Glass => String::new(),
         };
         let _ = match picture {
             Some(picture) => write!(
@@ -337,10 +363,24 @@ pub struct Canvas {
     pub pin: (f32, f32),
 }
 
+fn link_top(look: BoardLook) -> f32 {
+    match look {
+        BoardLook::Glass => LINK.1,
+        _ => LINK_TOP,
+    }
+}
+
+fn note_top(look: BoardLook) -> f32 {
+    match look {
+        BoardLook::Glass => NOTE.1,
+        _ => NOTE_TOP,
+    }
+}
+
 /// 写真の上の端。
 fn photo_top(look: BoardLook) -> f32 {
     match look {
-        BoardLook::Paper => PHOTO.1,
+        BoardLook::Paper | BoardLook::Glass => PHOTO.1,
         BoardLook::Panel => BAND + 6.,
     }
 }
@@ -383,6 +423,7 @@ fn push_text(svg: &mut String, text: &str, at: (f32, f32), size: f32, pen: Pen, 
     let (font, ink) = match look {
         BoardLook::Paper => (font, INK),
         BoardLook::Panel => (PRINT, PANEL_INK),
+        BoardLook::Glass => (PRINT, "#fff"),
     };
     let _ = write!(
         svg,

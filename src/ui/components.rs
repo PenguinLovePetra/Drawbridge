@@ -4,6 +4,7 @@ mod button;
 mod calendar;
 mod choice;
 mod cover;
+pub mod glass;
 pub mod heatmap;
 mod input;
 pub mod layers;
@@ -103,6 +104,9 @@ impl Render for Tooltip {
                 .rounded(px(theme.radius.control))
                 .bg(theme.tooltip)
                 .text_color(white())
+                .when(theme.is_glass(), |this| {
+                    this.border_1().border_color(theme.stroke)
+                })
                 .shadow(theme.shadow(16.))
                 .child(self.0.clone()),
         )
@@ -242,13 +246,14 @@ pub fn heading_mark(cx: &App) -> Option<impl IntoElement + use<>> {
 /// 浮いた面。輪郭と影はスタイルで決まるので、面を作るときは必ずこれを使う。
 pub fn surface(fill: Hsla, radius: f32, elevation: f32, cx: &App) -> Div {
     let theme = theme(cx);
-    div()
+    let base = div()
         .relative()
         .rounded(px(radius))
-        .border_1()
-        .border_color(theme.stroke)
-        .bg(fill)
-        .shadow(theme.shadow(elevation))
+        .shadow(theme.shadow(elevation));
+    match theme.is_glass() {
+        true => base.child(glass::pane(radius, glass::Pane::at(elevation))),
+        false => base.border_1().border_color(theme.stroke).bg(fill),
+    }
 }
 
 /// ページに置くカード。
@@ -283,9 +288,10 @@ impl CardShadows {
 
     pub fn card(&self, cx: &App) -> Div {
         let cards = self.0.clone();
+        // 輪郭があれば、その内側に置かれるので、その分だけ広げる。
+        let border = if theme(cx).is_glass() { 0. } else { 1. };
         let marker = gpui::canvas(
-            // 輪郭の内側に置かれるので、その分だけ広げる。
-            move |area, _, _| cards.borrow_mut().push(area.dilate(px(1.))),
+            move |area, _, _| cards.borrow_mut().push(area.dilate(px(border))),
             |_, _, _, _| {},
         );
         card(cx)

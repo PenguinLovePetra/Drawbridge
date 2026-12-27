@@ -11,7 +11,7 @@ use super::camera::View;
 use super::ground::{frame_width, inside_frame, paint_frame, paint_ground};
 use super::sheet::Sheets;
 use super::wall::{Piece, Wall, paint_sheet};
-use super::yarn::{Curve, paint_pin};
+use super::yarn::{Lines, paint_pin, paint_port};
 use crate::app::Library;
 use crate::domain::{Board, Subject};
 use crate::ui::components::{Anchor, TestId as _, h_flex};
@@ -23,6 +23,7 @@ pub struct BoardMini {
     stage: Entity<Stage>,
     subject: Subject,
     wall: Wall,
+    lines: Lines,
     sheets: Entity<Sheets>,
     place: Anchor,
 }
@@ -42,6 +43,7 @@ impl BoardMini {
             stage: stage.clone(),
             subject,
             wall: Wall::new(Board::default(), theme(cx).style.board),
+            lines: Lines::default(),
             sheets,
             place: Anchor::default(),
         };
@@ -68,17 +70,18 @@ impl BoardMini {
         let theme = theme(cx);
         let (look, radius) = (theme.style.board, theme.radius.cover);
         self.wall.dress(look);
+        self.lines.settle(&self.wall);
         let view = mini_view(&self.wall, area.size);
         let (zoom, place) = (view.zoom(), |spot| view.to_screen(area, spot));
         paint_ground(area, radius, view, None, window, cx);
         let density = zoom * window.scale_factor();
         let tie = |window: &mut Window| {
-            for (_, from, to) in self.wall.ends() {
-                Curve::at_rest(from, to, look).paint(place, zoom, false, look, window);
+            for (_, curve, _) in self.lines.iter(&self.wall) {
+                curve.paint(place, zoom, false, 1., look, window);
             }
         };
         inside_frame(area, radius, window, |window| {
-            if look == BoardLook::Panel {
+            if look != BoardLook::Paper {
                 tie(window);
             }
             for piece in &self.wall.pieces {
@@ -93,23 +96,22 @@ impl BoardMini {
                         zoom,
                         0.,
                         window,
+                        cx,
                     );
                 }
             }
-            if look == BoardLook::Paper {
-                tie(window);
+            if look != BoardLook::Paper {
+                for (_, curve, _) in self.lines.iter(&self.wall) {
+                    for spot in curve.ports().into_iter().flatten() {
+                        paint_port(place(spot), zoom, true, false, look, window);
+                    }
+                }
+                return;
             }
+            tie(window);
             for Piece { pinned, .. } in &self.wall.pieces {
                 let tied = self.wall.is_tied(pinned.id);
-                paint_pin(
-                    place(pinned.spot),
-                    &pinned.scrap,
-                    zoom,
-                    tied,
-                    false,
-                    look,
-                    window,
-                );
+                paint_pin(place(pinned.spot), &pinned.scrap, zoom, tied, false, window);
             }
         });
         paint_frame(area, radius, window, cx);

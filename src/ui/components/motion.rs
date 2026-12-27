@@ -5,12 +5,13 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    SharedString, Size, SpringAnimation, SpringConfig, SpringState, Styled, Window, canvas, div,
-    fill, point, prelude::FluentBuilder as _, px, size, transparent_black,
+    Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Div,
+    ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, SharedString, Size, SpringAnimation, SpringConfig, SpringState, Styled, Window,
+    canvas, div, fill, point, prelude::FluentBuilder as _, px, size, transparent_black, white,
 };
 
+use super::glass::gleam;
 use super::{Anchor, h_flex};
 use crate::ui::theme::theme;
 
@@ -103,6 +104,7 @@ pub enum Sweep {
 }
 
 /// 走査するスタイルで、面を覆う幕が、明るい線を先頭にして引いていく。面の最後の子として置く。
+/// 水滴のように動くスタイルでは、代わりに光が通り抜ける。
 /// `color` は、覆う面と同じ色にする。
 pub fn sweep(
     id: impl Into<ElementId>,
@@ -113,7 +115,14 @@ pub fn sweep(
 ) -> Option<AnyElement> {
     const EDGE: f32 = 3.;
     let theme = theme(cx);
-    if !theme.scans() || cx.reduce_motion() {
+    if cx.reduce_motion() {
+        return None;
+    }
+    if theme.flows() {
+        // 角の丸くない面は、ページ全体を覆う幕。ガラスではない。
+        return (radius > 0.).then(|| gleam(id, radius, cx)).flatten();
+    }
+    if !theme.scans() {
         return None;
     }
     let accent = theme.accent;
@@ -267,6 +276,18 @@ impl Gliding {
     }
 }
 
+/// `speed` は、横と縦の速さ。
+fn stretched(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<Pixels> {
+    let length = |speed: f32| (speed * 0.022).min(34.);
+    let (across, down) = (length(across), length(down));
+    let thin = |side: Pixels, by: f32| px((by * 0.22).min(side.as_f32() * 0.22));
+    let bigger = size(
+        bounds.size.width + px(across) - thin(bounds.size.width, down),
+        bounds.size.height + px(down) - thin(bounds.size.height, across),
+    );
+    Bounds::centered_at(bounds.center(), bigger)
+}
+
 impl RenderOnce for Glider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id, cx, |_, _| None::<Gliding>);
@@ -280,6 +301,7 @@ impl RenderOnce for Glider {
         };
         let spring = tuned(GLIDE, cx);
         let color = self.color;
+        let flows = theme.flows();
         let bar = (self.barred && theme.scans()).then_some(theme.accent);
         canvas(
             |_, _, _| {},
@@ -297,23 +319,25 @@ impl RenderOnce for Glider {
                     target.size.height.as_f32(),
                 ];
                 let still = cx.reduce_motion();
-                let (([x, y, width, height], moving), stretch) = state.update(cx, |state, _| {
-                    let now = Instant::now();
-                    let gliding = state.get_or_insert_with(|| Gliding {
-                        edges: target.map(|position| SpringState {
-                            position,
-                            velocity: 0.,
-                        }),
-                        target,
-                        updated_at: now,
-                        area: area.size,
+                let (([x, y, width, height], moving), stretch, speed) =
+                    state.update(cx, |state, _| {
+                        let now = Instant::now();
+                        let gliding = state.get_or_insert_with(|| Gliding {
+                            edges: target.map(|position| SpringState {
+                                position,
+                                velocity: 0.,
+                            }),
+                            target,
+                            updated_at: now,
+                            area: area.size,
+                        });
+                        // 親の大きさが変わったときは、項目を追いかけずに、その場で合わせる。
+                        let resized = std::mem::replace(&mut gliding.area, area.size) != area.size;
+                        let still = still || resized;
+                        let stretch = (gliding.edges[1].velocity.abs() * 0.02).min(60.);
+                        let speed = [0, 1].map(|ix| gliding.edges[ix].velocity.abs());
+                        (gliding.advance(target, spring, now, still), stretch, speed)
                     });
-                    // 親の大きさが変わったときは、項目を追いかけずに、その場で合わせる。
-                    let resized = std::mem::replace(&mut gliding.area, area.size) != area.size;
-                    let still = still || resized;
-                    let stretch = (gliding.edges[1].velocity.abs() * 0.02).min(60.);
-                    (gliding.advance(target, spring, now, still), stretch)
-                });
                 let bounds = match line {
                     None => Bounds::new(
                         area.origin + point(px(x), px(y)),
@@ -328,6 +352,11 @@ impl RenderOnce for Glider {
                         )
                     }
                 };
+                // 水滴のように、進む向きへ伸びて、その分だけ細くなる。
+                let bounds = match flows && moving && line.is_none() {
+                    true => stretched(bounds, speed),
+                    false => bounds,
+                };
                 if let Some(shadow) = &shadow {
                     window.paint_drop_shadows(bounds, radius.into(), shadow);
                 }
@@ -337,6 +366,15 @@ impl RenderOnce for Glider {
                     face.background = transparent_black().into();
                 }
                 window.paint_quad(face);
+                if flows && line.is_none() && self.shape != Shape::Ring {
+                    let glint = |down: f32, alpha: f32| {
+                        BoxShadow::new(px(0.), px(down), white().opacity(alpha))
+                            .blur_radius(px(1.5))
+                            .inset()
+                    };
+                    let glints = [glint(1., 0.45), glint(-0.75, 0.2)];
+                    window.paint_inset_shadows(bounds, radius.into(), &glints);
+                }
                 if let Some(color) = bar {
                     let bar = Bounds::new(bounds.origin, size(px(4.), bounds.size.height));
                     window.paint_quad(fill(bar, color));

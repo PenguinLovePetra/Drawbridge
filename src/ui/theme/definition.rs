@@ -12,6 +12,7 @@ use serde::Deserialize;
 const STYLE_FILES: &[&str] = &[
     include_str!("../../../assets/themes/soft.toml"),
     include_str!("../../../assets/themes/signal.toml"),
+    include_str!("../../../assets/themes/glass.toml"),
 ];
 
 /// 「Windowsに合わせる」を選んだときに、設定に保存する値。
@@ -59,8 +60,10 @@ pub enum Buttons {
 pub enum BoardLook {
     /// 点の並ぶ地に、傾いた紙を画びょうで留め、たるんだ紐で結ぶ。
     Paper,
-    /// 測量図の地に、まっすぐな札を置き、線でつなぐ。
+    /// 測量図の地に、まっすぐな札を置き、直角に曲がる線でつなぐ。
     Panel,
+    /// すりガラスの札を浮かべ、光の線でつなぐ。
+    Glass,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +100,8 @@ pub enum Trim {
     Plain,
     /// 測量図のような、方眼と等高線と目印。
     Survey,
+    /// 光の波の壁紙と、それを曲げて映すガラス。
+    Glass,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -122,6 +127,8 @@ pub enum MotionKind {
     Spring,
     /// 弾まずに、端から走査するように現れる。
     Scan,
+    /// 水滴のように伸び縮みし、光を受けて現れる。
+    Liquid,
 }
 
 /// スタイルの中の、配色1つ分。`Option` の色は、書かなければ明るいか暗いかに合わせて決まる。

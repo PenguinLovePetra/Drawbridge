@@ -137,7 +137,11 @@ impl Theme {
             tooltip: given(palette.tooltip, pick(0x15181dff, 0x3a404dff)),
             text,
             text_secondary,
-            text_disabled: pick(0x9aa0abff, 0x646c79ff),
+            // 後ろの色が場所ごとに違うガラスでは、灰色は濁って見える。
+            text_disabled: match style.surface.trim {
+                Trim::Glass => ink.opacity(0.42),
+                Trim::Plain | Trim::Survey => pick(0x9aa0abff, 0x646c79ff),
+            },
             button: button[0],
             button_hover: button[1],
             button_pressed: button[2],
@@ -174,6 +178,16 @@ impl Theme {
     /// 方眼や等高線で飾るスタイルか。
     pub fn is_survey(&self) -> bool {
         self.style.surface.trim == Trim::Survey
+    }
+
+    /// 面をガラスにするスタイルか。
+    pub fn is_glass(&self) -> bool {
+        self.style.surface.trim == Trim::Glass
+    }
+
+    /// 水滴のように動くスタイルか。
+    pub fn flows(&self) -> bool {
+        self.style.motion.kind == MotionKind::Liquid
     }
 
     /// 弾まずに、走査するように動くスタイルか。

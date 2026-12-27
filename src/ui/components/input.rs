@@ -1167,6 +1167,8 @@ impl Render for TextInput {
             .body()
             .text_color(theme.text)
             .map(|this| match focused {
+                // ガラスの上では、周りの面と同じ色の四角を置くと、穴が開いたように見える。
+                true if theme.is_glass() => this.bg(theme.control_hover).shadow(theme.focus_ring()),
                 true => this.bg(theme.card).shadow(theme.focus_ring()),
                 false => this.bg(theme.button).hover(move |style| style.bg(hover)),
             })

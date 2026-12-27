@@ -7,6 +7,7 @@ use gpui::{
 
 use super::camera::View;
 use crate::domain::Spot;
+use crate::ui::components::glass::Pane;
 use crate::ui::components::survey::{paint_contour, paint_grid};
 use crate::ui::theme::{BoardLook, theme};
 
@@ -60,10 +61,15 @@ pub fn paint_ground(
         theme.accent,
     );
     let from = view.to_screen(area, Spot::default());
+    if look == BoardLook::Glass {
+        Pane::sunken().paint(area, radius, window, cx);
+    }
     inside_frame(area, radius, window, |window| {
-        window.paint_quad(fill(area, ground));
+        if look != BoardLook::Glass {
+            window.paint_quad(fill(area, ground));
+        }
         match look {
-            BoardLook::Paper => {
+            BoardLook::Paper | BoardLook::Glass => {
                 let (step, fine) = lattice(DOTS, view.zoom());
                 let first =
                     |start: Pixels, from: Pixels| ((start - from).as_f32() / step).floor() as i32;
@@ -103,6 +109,10 @@ pub fn paint_ground(
 /// 地の四角い角を、丸い角の下に隠す枠。
 pub fn paint_frame(area: Bounds<Pixels>, radius: f32, window: &mut Window, cx: &App) {
     let theme = theme(cx);
+    if theme.style.board == BoardLook::Glass {
+        // 地のガラスに、縁も角の丸みも描いてある。
+        return;
+    }
     let width = frame_width(radius);
     // 地が、枠より少しだけ奥に見える。
     let shade = |down: f32, blur: f32, ink: f32| {
@@ -123,7 +133,7 @@ pub fn paint_frame(area: Bounds<Pixels>, radius: f32, window: &mut Window, cx: &
         .corner_radii(px(radius))
         .border_widths(px(width));
     frame.border_color = match theme.style.board {
-        BoardLook::Paper => theme.card,
+        BoardLook::Paper | BoardLook::Glass => theme.card,
         BoardLook::Panel => theme.mark,
     };
     window.paint_quad(frame);

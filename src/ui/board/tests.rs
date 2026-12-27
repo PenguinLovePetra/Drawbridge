@@ -5,6 +5,7 @@ use gpui::{ClipboardItem, Entity, Modifiers, MouseButton, TestAppContext, point,
 use crate::app::Library;
 use crate::domain::{Board, Paper, Scrap, Spot, Subject, Yarn};
 use crate::ui::tests::Ui;
+use crate::ui::theme::set_theme;
 
 fn board(ui: &mut Ui) -> Board {
     let library: Entity<Library> = ui.library_entity();
@@ -103,6 +104,32 @@ async fn pins_are_tied_by_dragging_and_by_clicking(cx: &mut TestAppContext) {
     assert_eq!(board(&mut ui).yarns, [b]);
     ui.click("toast-action-0");
     assert_eq!(board(&mut ui).yarns, [a, b]);
+}
+
+/// 紐ではなく線でつなぐスタイルでは、札の縁の口から引く。
+#[gpui::test]
+async fn cards_are_wired_from_their_ports(cx: &mut TestAppContext) {
+    for style in ["signal", "glass"] {
+        let mut ui = open(cx, &[(0., 0.), (300., 0.)]).await;
+        let library = ui.library_entity();
+        library.update(&mut ui.cx, |library, cx| {
+            library.change_settings(cx, |settings| settings.style = style.into());
+            set_theme(library.settings(), cx);
+        });
+        ui.cx.run_until_parked();
+        assert!(!ui.exists("pin-1") && ui.exists("port-1-Top"), "{style}");
+        ui.drag("port-1-Right", "piece-2");
+        let yarn = Yarn::new(1, 2).unwrap();
+        assert_eq!(board(&mut ui).yarns, [yarn], "{style}");
+
+        // 向かい合う口を、まっすぐつないでいる。
+        let ends = ["port-1-Right", "port-2-Left"].map(|id| ui.place(id).center());
+        let middle = point((ends[0].x + ends[1].x) / 2., (ends[0].y + ends[1].y) / 2.);
+        ui.cx
+            .simulate_mouse_move(middle, None, Modifiers::default());
+        ui.click("untie");
+        assert_eq!(board(&mut ui).yarns, [], "{style}");
+    }
 }
 
 #[gpui::test]

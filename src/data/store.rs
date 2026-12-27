@@ -778,6 +778,8 @@ pub mod tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
+            // プロセスの番号は使い回されるので、前に片付かなかったものが残っていることがある。
+            let _ = std::fs::remove_dir_all(&dir);
             TestStore {
                 store: Some(Store::open(&dir).unwrap()),
                 dir,

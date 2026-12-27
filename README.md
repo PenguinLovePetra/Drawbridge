@@ -24,12 +24,12 @@ cargo run --release
 
 ### ボード
 
-詳細にあるボードを押すと広がる。ゲームにもアニメにも1枚ずつあり、スクショ、動画やページのURL、メモを貼って、紐で結べる。
+詳細にあるボードを押すと広がる。ゲームにもアニメにも1枚ずつあり、スクショ、動画やページのURL、メモを貼って、互いに結べる。
 
 - **貼る** 画像やURL、文章をコピーして `Ctrl+V`。画像のファイルはドロップでもよい。右上の「貼る」と、何もない所の右クリックからも選べる。何もない所をダブルクリックするとメモになる。
 - **スクリーンショット**（「貼る」の中） Steamで撮ったもの、ゲームのフォルダの `Screenshots`、Windowsのスクリーンショットとキャプチャのうちそのゲームを遊んでいた時間のものから、まとめて選べる。
 - **リンク** 題名と絵をページから取る。YouTubeなどの動画は、サムネイルが付く。
-- **紐** ピンをつかんで、別の紙まで引く。紐に乗せると、外すボタンが出る。
+- **結ぶ** ピンをつかんで、別の紙まで引く。紐に乗せると、外すボタンが出る。「近未来」と「グラス」では、紐の代わりに、縁にある点から線を引く。線は、ほかのものをよけて通る。
 - **見る** 押すと、写真は大きく開き、リンクはブラウザーで開き、メモは書き直せる。ホイールで拡大、何もない所をつかんで移動。
 - 貼った画像は写しを取るので、元のファイルを消しても残る。
 
@@ -110,12 +110,12 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 | --- | --- |
 | `src/ui/shell.rs` | サイドバー、検索、ウィンドウの枠。機能を増やすときは `Page` に足す |
 | `src/ui/games/` | ゲームのページ。`history.rs` はゲームごとの履歴、`reorder.rs` はつかんで並べ替え、`riot_form.rs` はRiot Gamesとの接続 |
-| `src/ui/board/` | ゲームとアニメで共通のボード。`stage.rs` はページの上での開閉、`camera.rs` は見ている範囲、`sheet.rs` は紙の絵、`ground.rs` は地と枠、`yarn.rs` は紐とピン、`wall.rs` は貼ってあるもの全体、`mini.rs` は詳細に置く見本 |
+| `src/ui/board/` | ゲームとアニメで共通のボード。`stage.rs` はページの上での開閉、`camera.rs` は見ている範囲、`sheet.rs` は紙の絵、`ground.rs` は地と枠、`yarn.rs` は紐や線と両端のピン、`route.rs` は線の道筋、`wall.rs` は貼ってあるもの全体、`mini.rs` は詳細に置く見本 |
 | `src/ui/anime/` | アニメのページ。`add.rs` は探して加えるダイアログ、`history_import.rs` は視聴履歴の取り込み、`detail.rs` は1作品の詳細 |
 | `src/ui/details.rs` | 詳細のカードの並べ方。ゲームとアニメで共通 |
 | `src/ui/activity.rs`、`src/ui/memos.rs` | どの棚でも使う、1年分の記録とメモ。棚ごとの違いは `Shelf` と `Subject` で渡す |
 | `src/ui/settings.rs` | 設定のページ |
-| `src/ui/components/` | 自作のUI部品。`page.rs` はページの骨組み、`cover.rs` と `tilt.rs` はカバーとその傾き、`peek.rs` は乗せて待つと出る詳細、`heatmap.rs` は1年分のタイル、`calendar.rs` は月のカレンダー、`scroll.rs` は滑らかなスクロール、`motion.rs` は動き、`lively.rs` は押したときのアイコンの演出 |
+| `src/ui/components/` | 自作のUI部品。`page.rs` はページの骨組み、`cover.rs` と `tilt.rs` はカバーとその傾き、`peek.rs` は乗せて待つと出る詳細、`heatmap.rs` は1年分のタイル、`calendar.rs` は月のカレンダー、`scroll.rs` は滑らかなスクロール、`motion.rs` は動き、`survey.rs` は「近未来」の飾り、`glass.rs` は「グラス」の壁紙とガラスと触れた光、`lively.rs` は押したときのアイコンの演出 |
 | `src/ui/icon.rs` | 使っているアイコンの一覧 |
 | `src/ui/effects.rs` | アニメーションの設定 |
 | `src/ui/theme.rs`、`src/ui/theme/definition.rs` | `assets/themes/` の定義ファイルから、いまの見た目を作る |
@@ -131,6 +131,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 - 見れば分かることは書かない。補足はツールチップに入れ、件数や説明文を飾りとして置かない。
 - 文字や数字を「・」で繋いで並べない。色は意味のあるところにだけ使う。
 - 並んだカードは `CardShadows` で影を先にまとめて描く。1枚ずつ落とすと、隣のカードの面がくすむ。
+- 「グラス」では、ガラスの上にガラスを重ねない。面は `surface` が敷くので、中に置くものは `theme.control` などの薄い白で塗る。GPUIは後ろに描いたものをぼかせないので、ガラスに映るのは壁紙だけになる。
 - ゲームの起動のようにWindowsへ頼む処理は、画面のスレッドで行わない。待つ間に画面の処理が割り込んで落ちる。
 
 ## テーマを増やす
@@ -139,7 +140,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 
 - **カラーを増やす** 使いたいスタイルのファイルに `[[palette]]` を足す。1つだけなら、設定にカラーの行は出ない。
 - **「〜風のUI」を増やす** `soft.toml` を写して書き換え、`src/ui/theme/definition.rs` の `STYLE_FILES` に足す。
-- **定義にない飾りがほしい** `definition.rs` に項目を足し、`components.rs` の `surface`（浮いた面）や `components/survey.rs`（方眼、等高線、目印）で描く。動きは `components/motion.rs` にある。どの画面もこれを通すので、直すのは1か所で済む。
+- **定義にない飾りがほしい** `definition.rs` に項目を足し、`components.rs` の `surface`（浮いた面）や `components/survey.rs`（方眼、等高線、目印）、`components/glass.rs`（壁紙とガラス）で描く。動きは `components/motion.rs` にある。どの画面もこれを通すので、直すのは1か所で済む。
 
 設定のドロップダウンには自動で並ぶ。書き間違いや読みにくいカラーは `cargo test` が見つける。
 

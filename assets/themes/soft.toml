@@ -9,7 +9,7 @@ name = "デフォルト"
 
 icons = "regular"           # アイコンの描き方。regular（線） / filled（塗り）
 buttons = "plain"           # 大事なボタンの形。plain / badge（二重の輪郭と、右端の丸いアイコン）
-board = "paper"             # ボードの見た目。paper（点の地、紙、紐） / panel（方眼の地、札、線）
+board = "paper"             # ボードの見た目。paper（点の地、紙、紐） / panel（方眼の地、札、直角の線） / glass（ガラスの札、光の線）
 
 [font]
 # 先に書いたものから、PCに入っている最初のフォントを使う。
@@ -29,7 +29,7 @@ pill = 999                  # 検索欄、棒、点。大きな数なら半円�
 
 [surface]
 shadow = 1.0                # 影の濃さ。0で影なし
-trim = "plain"              # 地、見出し、カードの飾り。plain / survey（方眼、等高線、目印）
+trim = "plain"              # 地、見出し、カードの飾り。plain / survey（方眼、等高線、目印） / glass（壁紙とガラス）
 
 [indicator]                 # サイドバーで、選ばれている項目を示す縦の線
 width = 4
@@ -37,7 +37,7 @@ length = 0.52               # 項目の高さに対する割合
 rounded = true
 
 [motion]
-kind = "spring"             # spring（弾んで浮き上がる） / scan（端から走査するように現れる）
+kind = "spring"             # spring（弾んで浮き上がる） / scan（端から走査するように現れる） / liquid（水滴のように伸び縮みする）
 speed = 1.0                 # 大きいほど素早い
 bounce = 1.0                # 大きいほど弾む
 

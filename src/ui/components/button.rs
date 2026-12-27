@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::motion::glide;
-use super::{CONTROL_HEIGHT, Mark, TestId as _, h_flex, lively, mark, tooltip};
+use super::{CONTROL_HEIGHT, Mark, TestId as _, glass, h_flex, lively, mark, tooltip};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{Theme, ring, theme};
 
@@ -194,6 +194,22 @@ impl RenderOnce for Button {
         });
         let is_over = !self.disabled && over.as_ref().is_some_and(|over| *over.read(cx));
         let theme = theme(cx);
+        // 触れた光は、面より上、名前より下に描く。
+        let glass = (theme.is_glass() && !self.disabled).then(|| {
+            let raised = self.kind == ButtonKind::Raised;
+            let pane = raised.then(|| glass::pane(theme.radius.button, glass::Pane::at(12.)));
+            let rim = match self.kind {
+                ButtonKind::Accent | ButtonKind::Danger => 0.5,
+                ButtonKind::Standard => 0.12,
+                ButtonKind::Raised | ButtonKind::Subtle => 0.,
+            };
+            let touch = glass::Touch {
+                id: self.id.clone(),
+                radius: theme.radius.button,
+                rim,
+            };
+            div().absolute().inset_0().children(pane).child(touch)
+        });
         let [rest, hover, pressed] = faces(self.kind, theme);
         let filled = matches!(self.kind, ButtonKind::Accent | ButtonKind::Danger);
         let (rest, text) = match (self.disabled, self.kind) {
@@ -247,11 +263,16 @@ impl RenderOnce for Button {
             .when(self.fill, |this| this.w_full())
             .rounded(radius)
             .when(
-                self.kind == ButtonKind::Raised || (badged && self.kind == ButtonKind::Standard),
+                match self.kind {
+                    ButtonKind::Raised => !theme.is_glass(),
+                    ButtonKind::Standard => badged,
+                    _ => false,
+                },
                 |this| this.border_1().border_color(theme.stroke),
             )
             .shadow(shadow)
             .bg(rest)
+            .children(glass)
             .text_color(text)
             .whitespace_nowrap();
         let base = match badged && filled && !icon_only {

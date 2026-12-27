@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::scroll::{Scroll, scrollbar};
-use super::{Anchor, TestId as _, h_flex, heading_mark, v_flex};
+use super::{Anchor, TestId as _, glass, h_flex, heading_mark, v_flex};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
 use crate::ui::{TITLE_BAR_HEIGHT, page_margin};
@@ -29,7 +29,11 @@ pub fn page_header(
     cx: &App,
 ) -> Div {
     let page = theme(cx).page;
-    let scroll = scroll.cloned();
+    let glass = theme(cx).is_glass();
+    let strength = scroll.map_or(0., |scroll| (scroll.scrolled() / FADE).clamp(0., 1.));
+    // 地が1色ではないので、同じ絵を重ねて溶かす。
+    let dissolve = glass::veil(PAGE_TOP, FADE, strength, cx);
+    let scroll = scroll.filter(|_| !glass).cloned();
     let veil = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         // 一番上にいるときは、何も重ねない。
         let scrolled = scroll.as_ref().map_or(0., Scroll::scrolled);
@@ -60,6 +64,7 @@ pub fn page_header(
         .tab_group()
         .tab_stop(false)
         .child(canvas(|_, _, _| {}, veil).absolute().inset_0())
+        .children(dissolve)
         .child(
             h_flex()
                 .absolute()

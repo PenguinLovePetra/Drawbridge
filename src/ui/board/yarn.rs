@@ -1,4 +1,6 @@
-//! ピンと、ピンを結ぶ紐。
+//! 紐や線と、その両端のピンや口。
+//!
+//! 紙のボードでは、画びょうの間に紐がたるむ。札のボードでは、札の縁の口から口へ線を引く。
 
 use std::collections::HashMap;
 
@@ -7,49 +9,87 @@ use gpui::{
     fill, point, px, rgb, size, transparent_black, white,
 };
 
+use super::camera::Extent;
+use super::route::{Side, flowing, square, walked};
+use super::wall::Wall;
 use crate::domain::{Scrap, Spot, Yarn};
 use crate::ui::theme::BoardLook;
 
 /// たるんだ紐の揺れ。少し揺れてから止まる。
 const SWING: SpringConfig = SpringConfig::new(150., 8.5, 1.);
 const COLOR: u32 = 0xc4212b;
-/// 札をつなぐ線の、縁と芯。
-const WIRE: (u32, u32) = (0x141618, 0xffee00);
+/// 札をつなぐ線と、選んでいるときの色。
+const WIRE: u32 = 0x141618;
+const LIT: u32 = 0xffee00;
+/// 結んだ線が、相手に届くまでの秒数。
+const GROWTH: f32 = 0.32;
 
-/// 両端と、間を引っぱる点。
-#[derive(Clone, Copy)]
-pub struct Curve {
-    from: Spot,
-    pull: Spot,
-    to: Spot,
+#[derive(Clone, Debug, PartialEq)]
+pub enum Curve {
+    /// 両端と、間を引っぱる点。
+    Hang { from: Spot, pull: Spot, to: Spot },
+    /// 通る点の並び。
+    Path(Vec<Spot>),
 }
 
 impl Curve {
-    /// 止まっているときの形。紐は重さでたるみ、札をつなぐ線はまっすぐになる。
-    pub fn at_rest(from: Spot, to: Spot, look: BoardLook) -> Curve {
+    /// 重さでたるんで、止まった形。
+    fn hanging(from: Spot, to: Spot) -> Curve {
         let length = (to.x - from.x).hypot(to.y - from.y);
-        let sag = match look {
-            BoardLook::Paper => (length * 0.13 + 14.).min(110.),
-            BoardLook::Panel => 0.,
-        };
+        let sag = (length * 0.13 + 14.).min(110.);
         let pull = Spot::new((from.x + to.x) / 2., (from.y + to.y) / 2. + sag);
-        Curve { from, pull, to }
+        Curve::Hang { from, pull, to }
     }
 
-    pub fn point(&self, t: f32) -> Spot {
-        let mix = |from: f32, pull: f32, to: f32| {
-            (1. - t) * (1. - t) * from + 2. * t * (1. - t) * pull + t * t * to
-        };
-        Spot::new(
-            mix(self.from.x, self.pull.x, self.to.x),
-            mix(self.from.y, self.pull.y, self.to.y),
-        )
+    /// 引いている途中の線。`from` の `leave` の口から、マウスの先か、その下にある札まで。
+    pub fn loose(wall: &Wall, from: i64, leave: Option<Side>, at: Spot) -> Option<Curve> {
+        let piece = wall.piece(from)?;
+        if wall.look() == BoardLook::Paper {
+            return Some(Curve::hanging(piece.pinned.spot, at));
+        }
+        let aimed = wall.aimed(at).filter(|&id| id != from);
+        let to = aimed.and_then(|id| Some(wall.piece(id)?.extent()));
+        let to = to.unwrap_or(Extent { min: at, max: at });
+        Some(Curve::Path(match wall.look() {
+            BoardLook::Glass => flowing(piece.extent(), to, leave, &wall.extents()),
+            _ => square(piece.extent(), to, leave, &wall.extents(), &[]),
+        }))
+    }
+
+    fn points(&self) -> Vec<Spot> {
+        match self {
+            Curve::Path(points) => points.clone(),
+            Curve::Hang { from, pull, to } => {
+                const STEPS: usize = 32;
+                let point = |t: f32| {
+                    let mix = |from: f32, pull: f32, to: f32| {
+                        (1. - t) * (1. - t) * from + 2. * t * (1. - t) * pull + t * t * to
+                    };
+                    Spot::new(mix(from.x, pull.x, to.x), mix(from.y, pull.y, to.y))
+                };
+                (0..=STEPS)
+                    .map(|ix| point(ix as f32 / STEPS as f32))
+                    .collect()
+            }
+        }
+    }
+
+    /// 道のりの真ん中。
+    pub fn middle(&self) -> Spot {
+        let half = walked(&self.points(), 0.5);
+        half.last().copied().unwrap_or_default()
+    }
+
+    /// 両端にある口。
+    pub fn ports(&self) -> Option<[Spot; 2]> {
+        match self {
+            Curve::Path(points) => Some([*points.first()?, *points.last()?]),
+            Curve::Hang { .. } => None,
+        }
     }
 
     pub fn distance(&self, spot: Spot) -> f32 {
-        const STEPS: usize = 32;
-        let points = (0..=STEPS).map(|ix| self.point(ix as f32 / STEPS as f32));
-        let points: Vec<Spot> = points.collect();
+        let points = self.points();
         let lengths = points.windows(2).map(|ends| {
             let (from, to) = (ends[0], ends[1]);
             let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -61,74 +101,171 @@ impl Curve {
         lengths.fold(f32::MAX, f32::min)
     }
 
-    /// `place` は、ボードの場所を画面の場所にする。
+    /// `place` は、ボードの場所を画面の場所にする。`share` は、伸びた割合。
     pub fn paint(
         &self,
         place: impl Fn(Spot) -> Point<Pixels>,
         zoom: f32,
         strong: bool,
+        share: f32,
         look: BoardLook,
         window: &mut Window,
     ) {
-        let (from, pull, to) = (place(self.from), place(self.pull), place(self.to));
-        let width = (2.9 * zoom).clamp(1.2, 5.) * if strong { 1.5 } else { 1. };
-        let mut stroke = |width: f32, drop: f32, dash: Option<f32>, color: Hsla| {
-            let mut path = PathBuilder::stroke(px(width));
-            if let Some(dash) = dash {
-                path = path.dash_array(&[px(dash), px(dash * 1.3)]);
+        match self {
+            Curve::Hang { from, pull, to } => {
+                paint_yarn(place(*from), place(*pull), place(*to), zoom, strong, window);
             }
-            let drop = point(px(drop * 0.35), px(drop));
-            path.move_to(from + drop);
-            path.curve_to(to + drop, pull + drop);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
+            Curve::Path(points) => {
+                let points = walked(points, share).into_iter().map(place).collect();
+                match look {
+                    BoardLook::Glass => paint_light(points, zoom, strong, window),
+                    _ => paint_wire(points, zoom, strong, window),
+                }
             }
-        };
-        if look == BoardLook::Panel {
-            stroke(width * 1.9, 0., None, rgb(WIRE.0).into());
-            stroke(width * 0.9, 0., None, rgb(WIRE.1).into());
-            return;
         }
-        stroke(
-            width * 1.15,
-            4.5 * zoom.min(1.5),
-            None,
-            black().opacity(0.26),
-        );
-        stroke(width, 0., None, rgb(COLOR).into());
-        // よった糸に見えるように、明るい筋を途切れ途切れに重ねる。
-        let shine = Hsla::from(rgb(0xff8a86)).opacity(0.62);
-        stroke(width * 0.36, -width * 0.18, Some(width * 1.15), shine);
     }
 }
 
-/// 揺れている紐の、いまの形。
-#[derive(Default)]
-pub struct Swings(HashMap<Yarn, [SpringState; 2]>);
+fn paint_yarn(
+    from: Point<Pixels>,
+    pull: Point<Pixels>,
+    to: Point<Pixels>,
+    zoom: f32,
+    strong: bool,
+    window: &mut Window,
+) {
+    let width = (2.9 * zoom).clamp(1.2, 5.) * if strong { 1.5 } else { 1. };
+    let mut stroke = |width: f32, drop: f32, dash: Option<f32>, color: Hsla| {
+        let mut path = PathBuilder::stroke(px(width));
+        if let Some(dash) = dash {
+            path = path.dash_array(&[px(dash), px(dash * 1.3)]);
+        }
+        let drop = point(px(drop * 0.35), px(drop));
+        path.move_to(from + drop);
+        path.curve_to(to + drop, pull + drop);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    let shade = black().opacity(0.26);
+    stroke(width * 1.15, 4.5 * zoom.min(1.5), None, shade);
+    stroke(width, 0., None, rgb(COLOR).into());
+    // よった糸に見えるように、明るい筋を途切れ途切れに重ねる。
+    let shine = Hsla::from(rgb(0xff8a86)).opacity(0.62);
+    stroke(width * 0.36, -width * 0.18, Some(width * 1.15), shine);
+}
 
-impl Swings {
-    /// 時間を進め、まだ揺れていれば `true`。
-    pub fn advance(
-        &mut self,
-        yarns: impl Iterator<Item = (Yarn, Spot, Spot)>,
-        elapsed: f32,
-        still: bool,
-        look: BoardLook,
-    ) -> bool {
-        // まっすぐな線は揺れない。
-        let still = still || look == BoardLook::Panel;
+fn stroke(points: &[Point<Pixels>], width: f32, color: Hsla, window: &mut Window) {
+    let [first, rest @ ..] = points else {
+        return;
+    };
+    let mut path = PathBuilder::stroke(px(width));
+    path.move_to(*first);
+    for &point in rest {
+        path.line_to(point);
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// 直角の角を、小さく斜めに落とす。
+fn chamfered(points: &[Point<Pixels>], cut: f32) -> Vec<Point<Pixels>> {
+    let mut path = Vec::with_capacity(points.len() * 2);
+    for (ix, &corner) in points.iter().enumerate() {
+        let sides = [ix.checked_sub(1), Some(ix + 1)].map(|ix| points.get(ix?).copied());
+        let [Some(before), Some(after)] = sides else {
+            path.push(corner);
+            continue;
+        };
+        for side in [before, after] {
+            let along = side - corner;
+            let length = along.magnitude() as f32;
+            path.push(corner + along * (cut.min(length / 2.) / length.max(0.01)));
+        }
+    }
+    path
+}
+
+fn paint_wire(points: Vec<Point<Pixels>>, zoom: f32, strong: bool, window: &mut Window) {
+    let width = (2.4 * zoom).clamp(1.3, 3.6);
+    let points = chamfered(&points, 7. * zoom);
+    let ink = Hsla::from(rgb(WIRE));
+    if strong {
+        stroke(&points, width * 2.9, ink, window);
+        stroke(&points, width * 1.5, rgb(LIT).into(), window);
+    } else {
+        stroke(&points, width, ink, window);
+    }
+}
+
+fn paint_light(points: Vec<Point<Pixels>>, zoom: f32, strong: bool, window: &mut Window) {
+    let width = (2.6 * zoom).clamp(1.4, 4.) * if strong { 1.4 } else { 1. };
+    for (share, alpha) in [(5., 0.08), (3., 0.14), (1., 0.92)] {
+        stroke(&points, width * share, white().opacity(alpha), window);
+    }
+}
+
+/// いま見えている紐や線の形。
+#[derive(Default)]
+pub struct Lines {
+    curves: HashMap<Yarn, Line>,
+    /// 道筋を決めたときの、札の並び。変わらなければ、探し直さない。
+    laid: Option<Laid>,
+}
+
+/// 道筋を決めるもの。
+#[derive(PartialEq)]
+struct Laid {
+    look: BoardLook,
+    cards: Vec<(i64, Extent)>,
+    yarns: Vec<Yarn>,
+}
+
+struct Line {
+    curve: Curve,
+    swing: [SpringState; 2],
+    /// 相手まで伸びた割合。
+    grown: f32,
+}
+
+impl Lines {
+    /// 時間を進め、まだ動いていれば `true`。
+    pub fn advance(&mut self, wall: &Wall, elapsed: f32, still: bool) -> bool {
+        if wall.look() != BoardLook::Paper {
+            self.lay(wall);
+            let mut moving = false;
+            for line in self.curves.values_mut() {
+                line.grown = match still {
+                    true => 1.,
+                    false => (line.grown + elapsed / GROWTH).min(1.),
+                };
+                moving |= line.grown < 1.;
+            }
+            return moving;
+        }
+        if self.laid.take().is_some() {
+            // 別のスタイルで引いた線は、揺れの続きにはならない。
+            self.curves.clear();
+        }
         let mut moving = false;
         let mut next = HashMap::new();
-        for (yarn, from, to) in yarns {
-            let goal = Curve::at_rest(from, to, look).pull;
+        for &yarn in &wall.yarns {
+            let spot = |id| Some(wall.piece(id)?.pinned.spot);
+            let (Some(from), Some(to)) = (spot(yarn.from), spot(yarn.to)) else {
+                continue;
+            };
+            let Curve::Hang { pull: goal, .. } = Curve::hanging(from, to) else {
+                continue;
+            };
             let rest = |position| SpringState {
                 position,
                 velocity: 0.,
             };
             // 結んだばかりの紐は、ぴんと張った所から垂れる。
             let start = [rest(goal.x), rest((from.y + to.y) / 2.)];
-            let mut state = self.0.get(&yarn).copied().unwrap_or(start);
-            for (state, goal) in state.iter_mut().zip([goal.x, goal.y]) {
+            let mut swing = self.curves.get(&yarn).map_or(start, |line| line.swing);
+            for (state, goal) in swing.iter_mut().zip([goal.x, goal.y]) {
                 *state = SWING.step(*state, goal, elapsed);
                 if still || SWING.is_settled(*state, goal, 0.15) {
                     *state = rest(goal);
@@ -136,26 +273,91 @@ impl Swings {
                     moving = true;
                 }
             }
-            next.insert(yarn, state);
+            let pull = Spot::new(swing[0].position, swing[1].position);
+            let line = Line {
+                curve: Curve::Hang { from, pull, to },
+                swing,
+                grown: 1.,
+            };
+            next.insert(yarn, line);
         }
-        self.0 = next;
+        self.curves = next;
         moving
     }
 
-    /// はじめから落ち着いた形で現れるようにする。
-    pub fn settle(&mut self, yarns: impl Iterator<Item = (Yarn, Spot, Spot)>, look: BoardLook) {
-        self.advance(yarns, 0., true, look);
+    /// 札が動いていれば、道筋を決め直す。
+    fn lay(&mut self, wall: &Wall) {
+        let mut cards: Vec<_> = wall
+            .pieces
+            .iter()
+            .map(|piece| (piece.pinned.id, piece.extent()))
+            .collect();
+        // 手前に持ってきただけなら、道筋は変わらない。
+        cards.sort_by_key(|&(id, _)| id);
+        let laid = Some(Laid {
+            look: wall.look(),
+            cards,
+            yarns: wall.yarns.clone(),
+        });
+        if self.laid == laid {
+            return;
+        }
+        self.laid = laid;
+        let walls = wall.extents();
+        let mut next: HashMap<Yarn, Line> = HashMap::new();
+        for &yarn in &wall.yarns {
+            let extent = |id| Some(wall.piece(id)?.extent());
+            let (Some(from), Some(to)) = (extent(yarn.from), extent(yarn.to)) else {
+                continue;
+            };
+            let path = match wall.look() {
+                BoardLook::Glass => flowing(from, to, None, &walls),
+                _ => {
+                    // 同じ札から出る線は、途中まで重なって枝分かれしてよい。
+                    let others = next
+                        .iter()
+                        .filter(|(other, _)| !(yarn.holds(other.from) || yarn.holds(other.to)));
+                    let others = others.filter_map(|(_, line)| match &line.curve {
+                        Curve::Path(points) => Some(points.as_slice()),
+                        Curve::Hang { .. } => None,
+                    });
+                    square(from, to, None, &walls, &others.collect::<Vec<_>>())
+                }
+            };
+            let line = Line {
+                curve: Curve::Path(path),
+                swing: [SpringState::default(); 2],
+                grown: self.curves.get(&yarn).map_or(0., |line| line.grown),
+            };
+            next.insert(yarn, line);
+        }
+        self.curves = next;
     }
 
-    pub fn curve(&self, yarn: Yarn, from: Spot, to: Spot, look: BoardLook) -> Curve {
-        match self.0.get(&yarn) {
-            Some([x, y]) => Curve {
-                from,
-                pull: Spot::new(x.position, y.position),
-                to,
-            },
-            None => Curve::at_rest(from, to, look),
-        }
+    /// はじめから落ち着いた形で現れるようにする。
+    pub fn settle(&mut self, wall: &Wall) {
+        self.advance(wall, 0., true);
+    }
+
+    pub fn get(&self, yarn: Yarn) -> Option<&Curve> {
+        Some(&self.curves.get(&yarn)?.curve)
+    }
+
+    /// 紐と、その形と、伸びた割合。`wall` に結んである順に並ぶ。
+    pub fn iter<'a>(&'a self, wall: &'a Wall) -> impl Iterator<Item = (Yarn, &'a Curve, f32)> {
+        wall.yarns.iter().filter_map(|&yarn| {
+            let line = self.curves.get(&yarn)?;
+            // 走り出しは速く、届くところで緩める。
+            Some((yarn, &line.curve, 1. - (1. - line.grown).powi(3)))
+        })
+    }
+}
+
+/// 結ぶものの呼び名。
+pub fn thread_name(look: BoardLook) -> &'static str {
+    match look {
+        BoardLook::Paper => "紐",
+        BoardLook::Panel | BoardLook::Glass => "線",
     }
 }
 
@@ -168,6 +370,37 @@ fn pin_color(scrap: &Scrap) -> Hsla {
     }))
 }
 
+/// 札の縁にある、線をつなぐ口。`tied` なら、もう線がつながっている。
+pub fn paint_port(
+    at: Point<Pixels>,
+    zoom: f32,
+    tied: bool,
+    strong: bool,
+    look: BoardLook,
+    window: &mut Window,
+) {
+    let grow = if strong { 1.35 } else { 1. };
+    let mut dot = |across: f32, radius: f32, color: Hsla| {
+        let bounds = Bounds::centered_at(at, size(px(across), px(across)));
+        window.paint_quad(fill(bounds, color).corner_radii(px(radius)));
+    };
+    if look == BoardLook::Glass {
+        let across = (11. * zoom).clamp(5., 16.) * grow;
+        dot(across * 2., across, white().opacity(0.16));
+        dot(
+            across,
+            across / 2.,
+            white().opacity(if tied { 1. } else { 0.6 }),
+        );
+        return;
+    }
+    let across = (12. * zoom).clamp(5., 17.) * grow;
+    let border = (2.4 * zoom).clamp(1.3, 3.6);
+    let core = if strong { rgb(LIT).into() } else { white() };
+    dot(across, 2., rgb(WIRE).into());
+    dot(across - border * 2., 1., core);
+}
+
 /// `tied` なら、根元に紐が巻いてある。
 pub fn paint_pin(
     at: Point<Pixels>,
@@ -175,7 +408,6 @@ pub fn paint_pin(
     zoom: f32,
     tied: bool,
     strong: bool,
-    look: BoardLook,
     window: &mut Window,
 ) {
     let radius = (7.6 * zoom).clamp(2.2, 13.) * if strong { 1.25 } else { 1. };
@@ -189,16 +421,6 @@ pub fn paint_pin(
     let shadow = BoxShadow::new(px(radius * 0.35), px(radius * 0.7), black().opacity(0.5))
         .blur_radius(px(radius * 0.8));
     window.paint_drop_shadows(base, px(radius).into(), &[shadow]);
-    if look == BoardLook::Panel {
-        // 白い節。線がつながると、芯に色が入る。
-        let core = Hsla::from(rgb(if tied { WIRE.1 } else { WIRE.0 }));
-        let layers = [(1., rgb(WIRE.0).into()), (0.78, white()), (0.42, core)];
-        for (share, color) in layers {
-            let bounds = circle(0., 0., share);
-            window.paint_quad(fill(bounds, color).corner_radii(bounds.size.width / 2.));
-        }
-        return;
-    }
     if tied {
         let ring = circle(0., 0.12, 1.28);
         let mut knot = fill(ring, transparent_black())
@@ -222,42 +444,74 @@ pub fn paint_pin(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{Board, Paper, Pinned};
 
-    const LOOK: BoardLook = BoardLook::Paper;
+    fn wall(look: BoardLook) -> Wall {
+        let item = |id, x| Pinned {
+            id,
+            spot: Spot::new(x, 0.),
+            scrap: Scrap::Note {
+                text: "x".into(),
+                paper: Paper::Yellow,
+            },
+        };
+        let board = Board {
+            items: vec![item(1, 0.), item(2, 400.)],
+            yarns: vec![Yarn::new(1, 2).unwrap()],
+        };
+        Wall::new(board, look)
+    }
 
     #[test]
     fn a_yarn_hangs_and_can_be_pointed_at() {
-        let (from, to) = (Spot::new(0., 0.), Spot::new(400., 0.));
-        let curve = Curve::at_rest(from, to, LOOK);
-        assert_eq!(curve.point(0.), from);
-        let middle = curve.point(0.5);
-        assert!(middle.x == 200. && middle.y > 20.);
+        let curve = Curve::hanging(Spot::new(0., 0.), Spot::new(400., 0.));
+        let middle = curve.middle();
+        assert!((middle.x - 200.).abs() < 1. && middle.y > 20.);
         assert!(curve.distance(middle) < 0.5);
         assert!(curve.distance(middle.shifted(0., 30.)) > 25.);
         assert!(curve.distance(Spot::new(-50., 0.)) >= 49.);
-        let wire = Curve::at_rest(from, to, BoardLook::Panel);
-        assert_eq!(wire.point(0.5), Spot::new(200., 0.));
     }
 
     #[test]
     fn a_new_yarn_drops_from_a_straight_line_and_settles() {
-        let yarn = Yarn::new(1, 2).unwrap();
-        let ends = (Spot::new(0., 0.), Spot::new(400., 0.));
-        let tied = || std::iter::once((yarn, ends.0, ends.1));
-        let mut swings = Swings::default();
-        assert!(swings.advance(tied(), 0.001, false, LOOK));
-        let low = |swings: &Swings| swings.curve(yarn, ends.0, ends.1, LOOK).point(0.5).y;
-        assert!(low(&swings) < 2.);
+        let mut wall = wall(BoardLook::Paper);
+        let yarn = wall.yarns[0];
+        let mut lines = Lines::default();
+        assert!(lines.advance(&wall, 0.001, false));
+        let low = |lines: &Lines| lines.get(yarn).unwrap().middle().y;
+        assert!(low(&lines) < 2.);
         let mut frames = 0;
-        while swings.advance(tied(), 1. / 60., false, LOOK) {
+        while lines.advance(&wall, 1. / 60., false) {
             frames += 1;
             assert!(frames < 300, "止まらない");
         }
-        assert_eq!(
-            low(&swings),
-            Curve::at_rest(ends.0, ends.1, LOOK).point(0.5).y
-        );
-        swings.advance(std::iter::empty(), 0., false, LOOK);
-        assert!(swings.0.is_empty(), "外した紐は忘れる");
+        let rest = Curve::hanging(Spot::new(0., 0.), Spot::new(400., 0.));
+        assert_eq!(low(&lines), rest.middle().y);
+        wall.yarns.clear();
+        lines.advance(&wall, 0., false);
+        assert!(lines.curves.is_empty(), "外した紐は忘れる");
+    }
+
+    #[test]
+    fn a_new_line_grows_and_follows_the_cards() {
+        for look in [BoardLook::Panel, BoardLook::Glass] {
+            let mut wall = wall(look);
+            let yarn = wall.yarns[0];
+            let mut lines = Lines::default();
+            assert!(lines.advance(&wall, 0.016, false));
+            assert!(lines.iter(&wall).all(|(.., grown)| grown < 1.));
+            lines.settle(&wall);
+            assert!(!lines.advance(&wall, 0.016, false));
+            let [from, to] = lines.get(yarn).unwrap().ports().unwrap();
+            assert!(from.x > 0. && to.x < 400., "向かい合う口を選ぶ");
+
+            wall.carry(1, Spot::new(800., 0.));
+            assert!(
+                !lines.advance(&wall, 0.016, false),
+                "動かしても伸び直さない"
+            );
+            let [from, to] = lines.get(yarn).unwrap().ports().unwrap();
+            assert!(from.x < 800. && to.x > 400., "近いほうの口に替わる");
+        }
     }
 }

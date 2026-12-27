@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, BoxShadow, Pixels, Point, RenderImage, Window, black, point, px, size};
+use gpui::{App, Bounds, BoxShadow, Pixels, Point, RenderImage, Window, black, point, px, size};
 
 use super::camera::Extent;
 use super::sheet::Sheet;
 use crate::domain::{Board, Pinned, Spot, Yarn};
+use crate::ui::components::glass::Pane;
 use crate::ui::theme::BoardLook;
 
 pub struct Piece {
@@ -15,7 +16,7 @@ pub struct Piece {
 }
 
 impl Piece {
-    fn extent(&self) -> Extent {
+    pub fn extent(&self) -> Extent {
         let Spot { x, y } = self.pinned.spot;
         let Extent { min, max } = self.sheet.extent();
         Extent {
@@ -72,6 +73,25 @@ impl Wall {
         Some(self.pieces.iter().rev().find(covers)?.pinned.id)
     }
 
+    /// `spot` か、そこから `reach` までの所にあるもの。
+    pub fn around(&self, spot: Spot, reach: f32) -> Option<i64> {
+        let near = |piece: &&Piece| {
+            let Extent { min, max } = piece.extent();
+            (min.x - reach..=max.x + reach).contains(&spot.x)
+                && (min.y - reach..=max.y + reach).contains(&spot.y)
+        };
+        let near = || Some(self.pieces.iter().rev().find(near)?.pinned.id);
+        self.at(spot).or_else(near)
+    }
+
+    /// 線の先が指しているもの。札では、縁の外にある口も含む。
+    pub fn aimed(&self, spot: Spot) -> Option<i64> {
+        match self.look {
+            BoardLook::Paper => self.at(spot),
+            BoardLook::Panel | BoardLook::Glass => self.around(spot, 24.),
+        }
+    }
+
     pub fn extent(&self) -> Option<Extent> {
         self.pieces.iter().map(Piece::extent).reduce(Extent::join)
     }
@@ -85,12 +105,8 @@ impl Wall {
         }
     }
 
-    /// 紐と、その両端のピンの場所。
-    pub fn ends(&self) -> impl Iterator<Item = (Yarn, Spot, Spot)> {
-        self.yarns.iter().filter_map(|&yarn| {
-            let spot = |id| Some(self.piece(id)?.pinned.spot);
-            Some((yarn, spot(yarn.from)?, spot(yarn.to)?))
-        })
+    pub fn extents(&self) -> Vec<Extent> {
+        self.pieces.iter().map(Piece::extent).collect()
     }
 
     pub fn is_tied(&self, id: i64) -> bool {
@@ -106,6 +122,7 @@ pub fn paint_sheet(
     zoom: f32,
     lift: f32,
     window: &mut Window,
+    cx: &mut App,
 ) {
     let scale = zoom * (1. + 0.035 * lift);
     let at = at - point(px(0.), px(5. * lift * zoom));
@@ -118,7 +135,7 @@ pub fn paint_sheet(
     };
     window.paint_drop_shadows(
         paper,
-        px(2. * zoom).into(),
+        px(sheet.radius() * scale).into(),
         &[
             shadow(2., 4., 0.2),
             shadow(6. + 16. * lift, 13. + 22. * lift, 0.24),
@@ -129,6 +146,10 @@ pub fn paint_sheet(
         place(Spot::new(-canvas.pin.0, -canvas.pin.1)),
         size(px(canvas.width * scale), px(canvas.height * scale)),
     );
+    if sheet.look == BoardLook::Glass {
+        let pane = Pane::at(16. + 12. * lift).scaled(zoom.min(1.6));
+        pane.paint(paper, sheet.radius() * scale, window, cx);
+    }
     // 失敗するのは描画の仕組みが画像を受け取れないときだけで、影だけが残る。
     let _ = window.paint_image(bounds, bounds, px(0.).into(), image, 0, false);
 }

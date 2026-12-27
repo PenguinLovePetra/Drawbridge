@@ -1,0 +1,62 @@
+# ガラスの板が、光の波の上に浮くスタイル。項目の説明は soft.toml にある。
+#
+# 色を持つのは後ろの壁紙で、部品は白の濃さだけで見分ける。アクセントカラーは、いちばん大事なボタンにだけ使う。
+# page、card、flyout は、壁紙とガラスを平均した色。絵を用意する間に見せるほか、上に重ねる色を決めるのに使う。
+# 壁紙とガラスの上で文字が読めることは、src/ui/components/glass.rs のテストで確かめている。
+
+key = "glass"
+name = "グラス"
+
+icons = "filled"
+buttons = "plain"
+board = "glass"
+
+[font]
+body = ["Noto Sans JP", "Yu Gothic UI"]
+display = ["Noto Sans JP", "Yu Gothic UI"]
+
+[radius]
+small = 7
+control = 14
+button = 999
+card = 26
+flyout = 22
+dialog = 32
+cover = 16
+pill = 999
+
+[surface]
+shadow = 0.9
+trim = "glass"
+
+[indicator]                 # 選んだ項目はガラスの粒で示すので、線は引かない
+width = 0
+length = 0
+rounded = true
+
+[motion]
+kind = "liquid"
+speed = 0.95
+bounce = 1.45
+
+[[palette]]
+key = "wave"
+name = "ウェーブ"
+dark = true
+page = "#1a2058"
+card = "#2c3268"
+text = "#ffffff"
+text_secondary = "#d5daee"
+accent = "#2b74ff"
+accent_hover = "#3d80ff"
+accent_text = "#dbe8ff"     # ガラスの上の色文字は沈むので、白に近づける
+accent_soft = "#ffffff38"
+mark = "#ffffff"
+stroke = "#ffffff3d"
+flyout = "#242a5a"
+tooltip = "#2a3163"
+success = "#8df0c0"
+critical = "#ffb3b8"
+thumb = "#eef2ff"
+thumb_text = "#151b3d"
+board = "#141a45"
