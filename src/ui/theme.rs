@@ -3,16 +3,19 @@
 
 mod definition;
 
+#[cfg(test)]
+pub use definition::style;
 pub use definition::{BoardLook, Palette, Radius, SYSTEM, Style, styles};
 
 use gpui::{
     App, BoxShadow, Font, FontFallbacks, FontWeight, Global, Hsla, Rgba, Styled, Window,
-    WindowAppearance, black, font, px, rgb, rgba, white,
+    WindowAppearance, WindowBackgroundAppearance, black, font, px, rgb, rgba, white,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 
 use self::definition::{Buttons, Icons, MotionKind, Trim};
+use super::effects::transparency_enabled;
 use super::icon;
 use crate::domain::Settings;
 
@@ -33,6 +36,8 @@ pub struct Theme {
     pub display: Font,
 
     pub page: Hsla,
+    /// ウィンドウの後ろを透かすときの、`page` の濃さ。
+    pub through: Option<f32>,
     /// ページの地の模様。
     pub pattern: Hsla,
     pub card: Hsla,
@@ -128,6 +133,7 @@ impl Theme {
             font: pick_font(&style.font.body, installed),
             display: pick_font(&style.font.display, installed),
             page,
+            through: palette.through,
             pattern: tint(0.055, 0.05),
             card,
             // 明るいテーマでは影だけで輪郭が分かる。
@@ -183,6 +189,11 @@ impl Theme {
     /// 面をガラスにするスタイルか。
     pub fn is_glass(&self) -> bool {
         self.style.surface.trim == Trim::Glass
+    }
+
+    /// ウィンドウの一番下に敷く色。
+    pub fn ground(&self) -> Hsla {
+        self.page.opacity(self.through.unwrap_or(1.))
     }
 
     /// 水滴のように動くスタイルか。
@@ -300,14 +311,20 @@ pub fn set_theme(settings: &Settings, cx: &mut App) {
     let style = definition::style(&settings.style);
     let (color, palette) = style.palette(settings.color_of(&style.key), dark);
     let installed = cx.text_system().all_font_names();
-    let theme = Theme::new(style, color, palette, &installed);
+    let mut theme = Theme::new(style, color, palette, &installed);
+    // Windowsで切ってあると、後ろがぼけない。
+    theme.through = theme.through.filter(|_| transparency_enabled());
     icon::use_filled(theme.has_solid_icons());
     cx.set_global(theme);
     cx.refresh_windows();
 }
 
-/// ウィンドウの枠をテーマに合わせる。
+/// ウィンドウの枠と、後ろを透かすかどうかを、テーマに合わせる。
 pub fn apply_to_window(window: &Window, cx: &App) {
+    window.set_background_appearance(match theme(cx).through {
+        Some(_) => WindowBackgroundAppearance::Blurred,
+        None => WindowBackgroundAppearance::Opaque,
+    });
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
     };

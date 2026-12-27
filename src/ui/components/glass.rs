@@ -367,7 +367,9 @@ pub fn pane(radius: f32, pane: Pane) -> impl IntoElement {
 
 /// 壁紙そのもの。ウィンドウのどこに置いても、絵がつながる。
 pub fn backdrop(cx: &App) -> Option<gpui::Div> {
-    theme(cx).is_glass().then(|| {
+    // ウィンドウの後ろを透かすときは、そこにあるものが壁紙になる。
+    let theme = theme(cx);
+    (theme.is_glass() && theme.through.is_none()).then(|| {
         let paint = |area, _, window: &mut Window, cx: &mut App| paint_wallpaper(area, window, cx);
         let wallpaper = canvas(|_, _, _| {}, paint).size_full();
         div().absolute().inset_0().child(wallpaper)
@@ -525,6 +527,7 @@ impl RenderOnce for Touch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::style;
 
     /// 後ろが真っ白でも、ガラスの上の文字が読める。
     #[test]
@@ -533,6 +536,8 @@ mod tests {
             let brighter = |a: &Color, b: &Color| luminance(*a).total_cmp(&luminance(*b));
             pixels.into_iter().max_by(brighter).unwrap()
         };
+        let channel = |color: gpui::Rgba| [color.r, color.g, color.b];
+        let clear_page = channel(style("glass").palette("clear", true).1.page);
         let contrast =
             |front: Color, back: Color| (luminance(front) + 0.05) / (luminance(back) + 0.05);
         // 上限に張り付いた灰色。描く部品は、どんな色もこれより暗くする。
@@ -540,22 +545,40 @@ mod tests {
             let gray = 1.055 * pane.brightest.powf(1. / 2.4) - 0.055;
             mix([gray; 3], [1.; 3], pane.light)
         };
-        let secondary = theme_color("text_secondary");
-        for (place, behind) in [
-            ("ページ", brightest(waves(WIDTH / 8, HEIGHT / 8))),
-            ("カード", glass(Pane::at(16.))),
-            ("メニュー", glass(Pane::at(36.))),
-            ("ボードの地", glass(Pane::sunken())),
+        // ウィンドウの後ろを透かすときは、そこに真っ白なものがあるとみなす。
+        let hole = 1. - style("glass").palette("clear", true).1.through.unwrap();
+        let seen_through = |kind: GlassKind, pane: Pane| {
+            let glass = Glass {
+                kind,
+                ..pane.glass()
+            };
+            mix([glass.brightest_gray(hole); 3], [1.; 3], pane.light)
+        };
+        let page = Pane {
+            light: 0.,
+            ..Pane::at(0.)
+        };
+        for (color, place, behind) in [
+            ("wave", "ページ", brightest(waves(WIDTH / 8, HEIGHT / 8))),
+            ("wave", "カード", glass(Pane::at(16.))),
+            ("wave", "メニュー", glass(Pane::at(36.))),
+            ("wave", "ボードの地", glass(Pane::sunken())),
+            ("clear", "ページ", mix(clear_page, [1.; 3], hole)),
+            ("clear", "見出し", seen_through(GlassKind::Veil, page)),
+            (
+                "clear",
+                "カード",
+                seen_through(GlassKind::Pane, Pane::at(16.)),
+            ),
+            (
+                "clear",
+                "ボードの地",
+                seen_through(GlassKind::Pane, Pane::sunken()),
+            ),
         ] {
+            let secondary = channel(style("glass").palette(color, true).1.text_secondary);
             let ratio = contrast(secondary, behind);
-            assert!(ratio >= 4.5, "{place}の補足: {ratio:.2}");
+            assert!(ratio >= 4.5, "{color}の{place}の補足: {ratio:.2}");
         }
-    }
-
-    fn theme_color(name: &str) -> Color {
-        let file = include_str!("../../../assets/themes/glass.toml");
-        let line = file.lines().find(|line| line.starts_with(name)).unwrap();
-        let hex = line.split('#').nth(1).unwrap();
-        channels(u32::from_str_radix(&hex[..6], 16).unwrap())
     }
 }

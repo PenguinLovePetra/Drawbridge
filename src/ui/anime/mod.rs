@@ -429,9 +429,7 @@ impl Render for AnimePage {
         );
         if let Some(detail) = &self.detail {
             let stage = self.stage.read(cx);
-            return base
-                .children((!stage.covers(cx)).then(|| detail.clone()))
-                .children(stage.board());
+            return base.children(stage.over(detail.clone().into_any_element(), window, cx));
         }
         if let Some(activity) = &self.activity {
             return base.child(activity.clone());

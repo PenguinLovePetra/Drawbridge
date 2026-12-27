@@ -16,11 +16,13 @@ use gpui::{
 use windows::Win32::Graphics::{
     Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
     Direct3D11::*,
-    Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R11G11B10_FLOAT, DXGI_SAMPLE_DESC},
+    Dxgi::Common::{
+        DXGI_FORMAT, DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
+    },
 };
 
 use crate::directx_renderer::{
-    RENDER_TARGET_FORMAT, create_blend_state, create_constant_buffer, create_depth_stencil_state,
+    RENDER_TARGET_FORMAT, create_constant_buffer, create_glass_blend_state, create_depth_stencil_state,
     create_fragment_shader, create_opaque_blend_state, create_vertex_shader,
     shader_resources::{ShaderModule, ShaderStage, shader_bytes},
     update_buffer,
@@ -65,6 +67,27 @@ pub struct Glass {
 }
 
 impl Glass {
+    /// The brightest gray that can be seen through a pane, when a part of `hole` of the window
+    /// behind it is transparent and something white is behind the window.
+    pub fn brightest_gray(&self, hole: f32) -> f32 {
+        let hole = hole * self.through();
+        (self.gray_limit() - hole).max(0.03) + hole
+    }
+
+    /// `brightest` as a gray.
+    fn gray_limit(&self) -> f32 {
+        1.055 * self.brightest.max(0.001).powf(1. / 2.4) - 0.055
+    }
+
+    /// How much of the window's transparency is left behind the pane. Darker panes let less of
+    /// it through. A veil has to go unnoticed, so it leaves the window as it is.
+    fn through(&self) -> f32 {
+        match self.kind {
+            GlassKind::Veil => 1.,
+            GlassKind::Pane | GlassKind::Shadow => (self.gray_limit() * 2.7).clamp(0., 0.8),
+        }
+    }
+
     /// The background that turns a square quad without borders into this pane.
     pub fn background(&self) -> Background {
         let kind = match self.kind {
@@ -243,28 +266,35 @@ impl Layer {
 struct Backdrop {
     width: u32,
     height: u32,
+    transparent: bool,
     sharp: Layer,
     /// Two pictures for each level, so that one can be blurred into the other.
     soft: Vec<[Layer; 2]>,
 }
 
 impl Backdrop {
-    fn new(device: &ID3D11Device, width: u32, height: u32) -> Result<Backdrop> {
+    fn new(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        transparent: bool,
+    ) -> Result<Backdrop> {
+        // Twice the size, so alpha is only kept where there is any.
+        let format = match transparent {
+            true => DXGI_FORMAT_R16G16B16A16_FLOAT,
+            false => DXGI_FORMAT_R11G11B10_FLOAT,
+        };
         let soft = (0..LEVELS).map(|level| {
             let part = |length: u32| length.div_ceil(1 << level).max(1);
             let layer = || {
-                Layer::new(
-                    device,
-                    part(width),
-                    part(height),
-                    DXGI_FORMAT_R11G11B10_FLOAT,
-                )
+                Layer::new(device, part(width), part(height), format)
             };
             Ok([layer()?, layer()?])
         });
         Ok(Backdrop {
             width,
             height,
+            transparent,
             sharp: Layer::new(device, width, height, RENDER_TARGET_FORMAT)?,
             soft: soft.collect::<Result<_>>()?,
         })
@@ -309,7 +339,7 @@ struct GlassParams {
     clear_readable: [f32; 4],
     clear_size: [f32; 2],
     clear_scale: f32,
-    _pad: f32,
+    through: f32,
     pointer: [f32; 2],
     soft_scale: f32,
     kind: u32,
@@ -346,6 +376,8 @@ pub(crate) struct Target<'a> {
     pub(crate) depth: Option<&'a ID3D11DepthStencilView>,
     /// Its depth range is the pane's place among the quads.
     pub(crate) viewport: D3D11_VIEWPORT,
+    /// Whether what is behind the window can be seen through it.
+    pub(crate) transparent: bool,
 }
 
 pub(crate) struct GlassPipeline {
@@ -370,7 +402,7 @@ impl GlassPipeline {
             blur_params: create_constant_buffer::<BlurParams>(device)?,
             glass_params: create_constant_buffer::<GlassParams>(device)?,
             replace: create_opaque_blend_state(device)?,
-            blend: create_blend_state(device)?,
+            blend: create_glass_blend_state(device)?,
             depth: create_depth_stencil_state(device, D3D11_DEPTH_WRITE_MASK_ZERO)?,
             backdrop: None,
         })
@@ -396,10 +428,12 @@ impl GlassPipeline {
         let (level, deviation) = level_for(pane.glass.blur);
         let mut params = pane.params(target, level);
         if pane.glass.kind != GlassKind::Shadow {
-            let fits = |kept: &Backdrop| (kept.width, kept.height) == (width, height);
+            let fits = |kept: &Backdrop| {
+                (kept.width, kept.height, kept.transparent) == (width, height, target.transparent)
+            };
             if !self.backdrop.as_ref().is_some_and(fits) {
                 self.backdrop = None;
-                self.backdrop = Some(Backdrop::new(device, width, height)?);
+                self.backdrop = Some(Backdrop::new(device, width, height, target.transparent)?);
             }
             let backdrop = self.backdrop.as_ref().context("missing glass backdrop")?;
             self.prepare(context, sampler, target, backdrop, region, level, deviation)?;
@@ -595,7 +629,7 @@ impl Placed {
             clear_readable: [0.; 4],
             clear_size: [1.; 2],
             clear_scale: 1.,
-            _pad: 0.,
+            through: glass.through(),
             pointer: [glass.pointer.x, glass.pointer.y],
             soft_scale: 1. / (1 << level) as f32,
             kind: glass.kind as u32,

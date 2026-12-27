@@ -138,6 +138,9 @@ pub struct Palette {
     pub key: String,
     pub name: String,
     pub dark: bool,
+    /// ウィンドウの後ろを透かして、すりガラスのようにぼかす。値は、上に敷く `page` の濃さ。
+    /// 後ろが真っ白でも読める濃さにする。ガラスのスタイルでだけ使う。
+    pub through: Option<f32>,
     pub page: Rgba,
     pub card: Rgba,
     pub text: Rgba,
@@ -193,21 +196,20 @@ pub fn style(key: &str) -> &'static Style {
 
 impl Style {
     /// 選んでいる配色の `key` と、その中身。このスタイルにない値は「Windowsに合わせる」として扱う。
-    /// 配色が1つしかなければ、合わせようがないので、いつもそれになる。
+    /// 合わせようがなければ、最初の配色になる。
     pub fn palette(&'static self, key: &str, dark: bool) -> (&'static str, &'static Palette) {
-        let chosen = match self.palettes.as_slice() {
-            [only] => Some(only),
-            palettes => palettes.iter().find(|palette| palette.key == key),
-        };
+        let chosen = self.palettes.iter().find(|palette| palette.key == key);
+        let chosen = chosen.or((!self.follows_system()).then(|| &self.palettes[0]));
         match chosen {
             Some(palette) => (&palette.key, palette),
             None => (SYSTEM, self.automatic(dark)),
         }
     }
 
-    /// 「Windowsに合わせる」を選べるか。
+    /// 「Windowsに合わせる」を選べるか。明るい色と暗い色の、両方がいる。
     pub fn follows_system(&self) -> bool {
-        self.palettes.len() > 1
+        let has = |dark| self.palettes.iter().any(|palette| palette.dark == dark);
+        has(true) && has(false)
     }
 
     /// Windowsがライトかダークかに合わせた配色。片方しかないスタイルでは、いつもそれを使う。

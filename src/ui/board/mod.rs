@@ -201,6 +201,15 @@ impl BoardView {
         cx.notify();
     }
 
+    /// どれだけ広がったか。見本の大きさなら0、広がりきると1。
+    pub fn shown(&self, window: &Window) -> f32 {
+        let full = board_area(window);
+        match self.home.bounds() {
+            home if home.is_empty() || self.is_settled() => 1.,
+            home => (self.area.size.width - home.size.width) / (full.size.width - home.size.width),
+        }
+    }
+
     pub fn is_settled(&self) -> bool {
         self.passage.is_none()
     }
@@ -1126,10 +1135,7 @@ impl Render for BoardView {
         let moving = self.advance(full, cx.reduce_motion());
         let (area, view) = (self.area, self.view());
         // 広がるにつれて、下のページを隠す。
-        let shown = match self.home.bounds() {
-            home if home.is_empty() || self.is_settled() => 1.,
-            home => (area.size.width - home.size.width) / (full.size.width - home.size.width),
-        };
+        let shown = self.shown(window);
 
         // 拡大している途中の大きさでは描かず、向かっている大きさで1回だけ描く。
         let goal = self.camera.map_or(view, |(_, goal)| goal);
@@ -1157,6 +1163,7 @@ impl Render for BoardView {
         let edge = frame_width(radius) + 14.;
         let pointer = (!cx.reduce_motion()).then_some(self.pointer);
         let (page, shadow) = (theme.page, theme.board_shadow(18.));
+        let see_through = theme.through.is_some();
         let curves = self.lines.iter(&self.wall).map(|(yarn, curve, grown)| {
             // 札に乗せたら、そこから伸びる線をたどれるようにする。
             let from_card =
@@ -1317,7 +1324,7 @@ impl Render for BoardView {
                 div()
                     .absolute()
                     .inset_0()
-                    .bg(page)
+                    .when(!see_through, |this| this.bg(page))
                     .opacity(shown)
                     .children(glass::backdrop(cx)),
             )

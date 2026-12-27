@@ -4,6 +4,8 @@ use gpui::App;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
 };
+use winreg::RegKey;
+use winreg::enums::HKEY_CURRENT_USER;
 
 use crate::domain::Motion;
 
@@ -26,4 +28,12 @@ fn animations_enabled() -> bool {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
     }
     enabled != 0
+}
+
+/// Windowsの「透明効果」の設定。
+pub fn transparency_enabled() -> bool {
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(KEY);
+    let value = key.and_then(|key| key.get_value::<u32, _>("EnableTransparency"));
+    value.is_ok_and(|value| value != 0)
 }

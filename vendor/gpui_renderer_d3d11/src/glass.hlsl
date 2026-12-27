@@ -1,4 +1,7 @@
 // Glass panes. This file is not part of the upstream crate. See glass.rs.
+//
+// Colors are premultiplied by alpha, which is below one where the window lets through what is
+// behind it.
 
 SamplerState s_picture: register(s0);
 Texture2D<float4> t_soft: register(t4);
@@ -26,9 +29,9 @@ cbuffer BlurParams: register(b2) {
     float blur_pad;
 };
 
-float3 read_source(float2 position) {
+float4 read_source(float2 position) {
     float2 inside = clamp(position, blur_readable.xy, blur_readable.zw);
-    return t_soft.SampleLevel(s_picture, inside / blur_source_size, 0.0).rgb;
+    return t_soft.SampleLevel(s_picture, inside / blur_source_size, 0.0);
 }
 
 float4 backdrop_down_vertex(uint vertex_id: SV_VertexID): SV_Position {
@@ -39,11 +42,11 @@ float4 backdrop_down_vertex(uint vertex_id: SV_VertexID): SV_Position {
 // move from one pixel to the next.
 float4 backdrop_down_fragment(float4 position: SV_Position): SV_Target {
     float2 at = position.xy * 2.0;
-    float3 sum = read_source(at + float2(-1.0, -1.0));
+    float4 sum = read_source(at + float2(-1.0, -1.0));
     sum += read_source(at + float2(1.0, -1.0));
     sum += read_source(at + float2(-1.0, 1.0));
     sum += read_source(at + float2(1.0, 1.0));
-    return float4(sum * 0.25, 1.0);
+    return sum * 0.25;
 }
 
 float4 backdrop_blur_vertex(uint vertex_id: SV_VertexID): SV_Position {
@@ -55,7 +58,7 @@ float weight_at(float distance) {
 }
 
 float4 backdrop_blur_fragment(float4 position: SV_Position): SV_Target {
-    float3 sum = read_source(position.xy);
+    float4 sum = read_source(position.xy);
     float total = 1.0;
     [unroll]
     for (int i = 1; i < 14; i += 2) {
@@ -67,7 +70,7 @@ float4 backdrop_blur_fragment(float4 position: SV_Position): SV_Target {
         sum += (read_source(position.xy + offset) + read_source(position.xy - offset)) * both;
         total += both * 2.0;
     }
-    return float4(sum / total, 1.0);
+    return sum / total;
 }
 
 /*
@@ -86,7 +89,7 @@ cbuffer GlassParams: register(b2) {
     float4 glass_clear_readable;
     float2 glass_clear_size;
     float glass_clear_scale;
-    float glass_pad;
+    float glass_through;
     float2 glass_pointer;
     float glass_soft_scale;
     uint glass_kind;
@@ -126,7 +129,7 @@ float2 outward(float2 at, float2 half_size, float radius) {
 
 // A cubic filter in four samples. The blurred picture can be sixteen times smaller than the
 // window, and a linear filter would show its pixels as diamonds.
-float3 read_soft(float2 position) {
+float4 read_soft(float2 position) {
     float2 at = clamp(position * glass_soft_scale, glass_readable.xy, glass_readable.zw);
     float2 base = floor(at - 0.5) + 0.5;
     float2 f = at - base;
@@ -142,16 +145,16 @@ float3 read_soft(float2 position) {
     float2 far = clamp(base + 1.0 + w3 / far_share, glass_readable.xy, glass_readable.zw);
     near /= glass_soft_size;
     far /= glass_soft_size;
-    float3 top = t_soft.SampleLevel(s_picture, near, 0.0).rgb * near_share.x
-        + t_soft.SampleLevel(s_picture, float2(far.x, near.y), 0.0).rgb * far_share.x;
-    float3 bottom = t_soft.SampleLevel(s_picture, float2(near.x, far.y), 0.0).rgb * near_share.x
-        + t_soft.SampleLevel(s_picture, far, 0.0).rgb * far_share.x;
+    float4 top = t_soft.SampleLevel(s_picture, near, 0.0) * near_share.x
+        + t_soft.SampleLevel(s_picture, float2(far.x, near.y), 0.0) * far_share.x;
+    float4 bottom = t_soft.SampleLevel(s_picture, float2(near.x, far.y), 0.0) * near_share.x
+        + t_soft.SampleLevel(s_picture, far, 0.0) * far_share.x;
     return top * near_share.y + bottom * far_share.y;
 }
 
-float3 read_clear(float2 position) {
+float4 read_clear(float2 position) {
     float2 at = clamp(position * glass_clear_scale, glass_clear_readable.xy, glass_clear_readable.zw);
-    return t_clear.SampleLevel(s_picture, at / glass_clear_size, 0.0).rgb;
+    return t_clear.SampleLevel(s_picture, at / glass_clear_size, 0.0);
 }
 
 float luminance(float3 color) {
@@ -173,17 +176,30 @@ float3 vivid(float3 color) {
 
 // Whatever is behind the pane, what is written on it stays readable: bright colors are
 // compressed below `glass_brightest`, and dark ones are left as they are.
-float3 calmed(float3 color) {
+float3 calmed(float3 color, float brightest) {
     static const float KNEE = 0.55;
     float lit = max(luminance(color), 1e-5);
-    float share = lit / glass_brightest;
+    float share = lit / brightest;
     if (share <= KNEE) {
         return color;
     }
     float kept = KNEE + (1.0 - KNEE) * (1.0 - exp((KNEE - share) / (1.0 - KNEE)));
-    kept *= glass_brightest;
+    kept *= brightest;
     // Scaling a color by `s` scales its luminance by at most `s` to the power of 2.2.
     return color * pow(kept / lit, 1.0 / 2.2);
+}
+
+// What the pane shows of a premultiplied color behind it. The hole in the window is made
+// smaller, and what is left of it counts as white, since anything can be behind the window.
+// See `Glass::brightest_gray`.
+float4 behind_glass(float4 behind) {
+    float alpha = clamp(behind.a, 1e-3, 1.0);
+    float3 color = vivid(behind.rgb / alpha);
+    float hole = (1.0 - alpha) * glass_through;
+    alpha = 1.0 - hole;
+    float gray = max(1.055 * pow(glass_brightest, 1.0 / 2.4) - 0.055 - hole, 0.03) / alpha;
+    float brightest = min(pow((gray + 0.055) / 1.055, 2.4), glass_brightest);
+    return float4(calmed(color, brightest) * alpha, alpha);
 }
 
 float noise(float2 position) {
@@ -203,17 +219,31 @@ float shadow_at(float2 at, float2 half_size, float radius) {
     return soft * soft * 0.38 + tight * 0.1;
 }
 
-float4 glass_fragment(float4 position: SV_Position): SV_Target {
+struct GlassOutput {
+    float4 color: SV_Target0;
+    // How much of what was there before is replaced.
+    float4 covered: SV_Target1;
+};
+
+GlassOutput replace(float4 color, float covered) {
+    GlassOutput output;
+    output.color = color * glass_presence;
+    output.covered = covered * glass_presence;
+    return output;
+}
+
+GlassOutput glass_fragment(float4 position: SV_Position) {
     float2 half_size = (glass_bounds.zw - glass_bounds.xy) * 0.5;
     float2 at = position.xy - (glass_bounds.xy + glass_bounds.zw) * 0.5;
     float grain = (noise(position.xy) - 0.5) / 255.0;
 
     if (glass_kind == KIND_VEIL) {
-        float3 color = lerp(calmed(read_soft(position.xy)), glass_gray, glass_cover);
+        float4 color = behind_glass(read_soft(position.xy));
+        color.rgb += grain * color.a;
         // The left edge fades as well, where the veil ends in the middle of the window.
         float2 left = saturate(float2(position.x - glass_bounds.x, glass_bounds.w - position.y) / glass_bezel);
         left = left * left * (3.0 - 2.0 * left);
-        return float4(color + grain, left.x * left.y * glass_presence);
+        return replace(color * left.x * left.y, left.x * left.y);
     }
 
     float radius = min(glass_radius, min(half_size.x, half_size.y));
@@ -221,7 +251,7 @@ float4 glass_fragment(float4 position: SV_Position): SV_Target {
     float inside = saturate(0.5 - away);
     float shadow = shadow_at(at, half_size, radius) * (1.0 - inside);
     if (glass_kind == KIND_SHADOW || inside <= 0.0) {
-        return float4(0.0, 0.0, 0.0, shadow * glass_presence);
+        return replace(float4(0.0, 0.0, 0.0, shadow), shadow);
     }
 
     // The rim is a quarter of a circle: flat where it meets the face, upright at the edge.
@@ -237,18 +267,22 @@ float4 glass_fragment(float4 position: SV_Position): SV_Target {
     float2 at_red = position.xy - way * bend * 0.93;
     float2 at_green = position.xy - way * bend;
     float2 at_blue = position.xy - way * bend * 1.07;
-    float3 color;
+    float4 color;
     if (tilt > 0.0) {
-        float3 soft = float3(read_soft(at_red).r, read_soft(at_green).g, read_soft(at_blue).b);
-        float3 clear = float3(read_clear(at_red).r, read_clear(at_green).g, read_clear(at_blue).b);
+        float4 soft = read_soft(at_green);
+        soft.r = read_soft(at_red).r;
+        soft.b = read_soft(at_blue).b;
+        float4 clear = read_clear(at_green);
+        clear.r = read_clear(at_red).r;
+        clear.b = read_clear(at_blue).b;
         // Near the edge the picture is squeezed, so it can be clearer and still not distract.
         color = lerp(soft, clear, tilt * 0.6);
     } else {
         color = read_soft(position.xy);
     }
-    color = calmed(vivid(color));
+    color = behind_glass(color);
     float height = saturate(0.5 + at.y / (2.0 * half_size.y));
-    color = lerp(color, glass_gray, glass_cover * lerp(1.0, 0.7, height));
+    color = lerp(color, float4(glass_gray.xxx, 1.0), glass_cover * lerp(1.0, 0.7, height));
 
     // A light at the top left, which also reaches the opposite corner through the glass.
     float2 light = normalize(float2(-0.55, -0.85));
@@ -262,6 +296,8 @@ float4 glass_fragment(float4 position: SV_Position): SV_Target {
     float glow = edge * (lit + 0.7 * touched) + tilt * tilt * tilt * (0.05 + 0.12 * lit + 0.1 * touched);
     color = lerp(color, 1.0, saturate(glow * glass_rim));
 
-    float covered = inside + shadow;
-    return float4(color * inside / covered + grain, covered * glass_presence);
+    color.rgb += grain;
+    color *= inside;
+    color.a += shadow;
+    return replace(color, inside + shadow);
 }

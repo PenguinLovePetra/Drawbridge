@@ -471,7 +471,7 @@ async fn each_style_has_its_own_colors(cx: &mut TestAppContext) {
     for style in styles() {
         ui.click("theme-style");
         ui.click(&format!("menu-{}", style.name));
-        if !style.follows_system() {
+        if style.palettes.len() == 1 {
             assert!(!ui.exists("theme-color"), "1つしかない色は選ばせない");
             assert_eq!(look(&mut ui).1, style.palettes[0].key);
             continue;

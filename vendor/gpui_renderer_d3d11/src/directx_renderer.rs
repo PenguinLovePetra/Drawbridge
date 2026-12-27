@@ -28,7 +28,8 @@ use windows::{
             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
             Direct3D11::{
                 D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_SHADER_RESOURCE,
-                D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_INV_SRC1_COLOR,
+                D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_INV_SRC1_ALPHA,
+                D3D11_BLEND_INV_SRC1_COLOR,
                 D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_SRC1_COLOR,
                 D3D11_BLEND_ZERO, D3D11_BUFFER_DESC, D3D11_CLEAR_DEPTH,
                 D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COLOR_WRITE_ENABLE_ALPHA,
@@ -442,6 +443,7 @@ impl D3D11Renderer {
         // Glass shows what is painted before it. Opaque quads are drawn ahead of their turn, so
         // they are only drawn up to the next pane.
         let panes = glass::find(&scene.quads);
+        let transparent = background_appearance != WindowBackgroundAppearance::Opaque;
         if panes.is_empty() {
             self.pipelines.glass.release_backdrop();
         }
@@ -484,7 +486,7 @@ impl D3D11Renderer {
                     let mut start = range.start;
                     while let Some(pane) = next_pane(start).filter(|pane| pane.index < range.end) {
                         self.draw_quads(start, pane.index - start)?;
-                        self.draw_glass(pane, quad_depth(pane.index as u32, depth_scale))?;
+                        self.draw_glass(pane, quad_depth(pane.index as u32, depth_scale), transparent)?;
                         self.set_viewport_depth_range(0.0, 1.0)?;
                         start = pane.index + 1;
                         self.draw_opaque_quads(start..until_pane(start))?;
@@ -627,7 +629,7 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    fn draw_glass(&mut self, pane: &glass::Placed, depth: f32) -> Result<()> {
+    fn draw_glass(&mut self, pane: &glass::Placed, depth: f32, transparent: bool) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let resources = self.resources.as_ref().context("resources missing")?;
         let target = glass::Target {
@@ -642,6 +644,7 @@ impl D3D11Renderer {
                 MaxDepth: depth,
                 ..resources.viewport
             },
+            transparent,
         };
         self.pipelines.glass.draw(
             &devices.device,
@@ -1661,6 +1664,26 @@ pub(crate) fn create_depth_stencil_state(
     unsafe {
         let mut state = None;
         device.CreateDepthStencilState(&desc, Some(&mut state))?;
+        Ok(state.unwrap())
+    }
+}
+
+/// The shader tells apart how much it covers and how opaque it is there, because a pane can
+/// replace what was there with something that is transparent itself.
+#[inline]
+pub(crate) fn create_glass_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+    let mut desc = D3D11_BLEND_DESC::default();
+    desc.RenderTarget[0].BlendEnable = true.into();
+    desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+    desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC1_ALPHA;
+    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC1_ALPHA;
+    desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+    unsafe {
+        let mut state = None;
+        device.CreateBlendState(&desc, Some(&mut state))?;
         Ok(state.unwrap())
     }
 }

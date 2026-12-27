@@ -60,3 +60,27 @@ critical = "#ffb3b8"
 thumb = "#eef2ff"
 thumb_text = "#151b3d"
 board = "#141a45"
+
+# 壁紙の代わりに、ウィンドウの後ろ（デスクトップやほかのウィンドウ）を透かす。Windowsの「透明効果」が切ってあれば、壁紙を敷く。
+[[palette]]
+key = "clear"
+name = "クリア"
+dark = true
+through = 0.62              # 濃いほど読みやすく、薄いほどよく透ける
+page = "#070a14"
+card = "#1a1f2e"
+text = "#ffffff"
+text_secondary = "#e6e9f3"
+accent = "#2b74ff"
+accent_hover = "#3d80ff"
+accent_text = "#e3edff"
+accent_soft = "#ffffff38"
+mark = "#ffffff"
+stroke = "#ffffff3d"
+flyout = "#171c2a"
+tooltip = "#232a3d"
+success = "#8df0c0"
+critical = "#ffc4c8"
+thumb = "#eef2ff"
+thumb_text = "#151b3d"
+board = "#05070e"

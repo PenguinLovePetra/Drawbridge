@@ -573,7 +573,7 @@ fn window_frame(
         .flex()
         .font(theme.font.clone())
         .body()
-        .bg(theme.page)
+        .bg(theme.ground())
         .text_color(theme.text)
         .children(survey::backdrop(cx))
         .children(glass::backdrop(cx))

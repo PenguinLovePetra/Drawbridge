@@ -4,13 +4,17 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div,
+};
 
 use super::BoardView;
 use crate::app::Library;
 use crate::domain::Subject;
 use crate::ui::components::Anchor;
 use crate::ui::components::motion::FLIGHT;
+use crate::ui::theme::theme;
 
 pub struct Stage {
     library: Entity<Library>,
@@ -25,14 +29,22 @@ impl Stage {
         }
     }
 
-    pub fn board(&self) -> Option<Entity<BoardView>> {
-        self.board.clone()
-    }
-
-    /// 広がりきったボードが、後ろのページを隠しているか。
-    pub fn covers(&self, cx: &gpui::App) -> bool {
-        let board = self.board.as_ref();
-        board.is_some_and(|board| board.read(cx).is_settled())
+    /// 後ろのページと、その上のボード。広がりきったら、後ろは描かない。Tabキーでも選べなくなる。
+    pub fn over(&self, page: AnyElement, window: &Window, cx: &App) -> Vec<AnyElement> {
+        let Some(board) = &self.board else {
+            return vec![page];
+        };
+        let (settled, shown) = (board.read(cx).is_settled(), board.read(cx).shown(window));
+        // ウィンドウの後ろを透かすときは、上に色を敷いて隠せないので、ページのほうを消していく。
+        let faded = match theme(cx).through {
+            Some(_) => 1. - shown.clamp(0., 1.),
+            None => 1.,
+        };
+        let page = div().size_full().opacity(faded).child(page);
+        let page = (!settled).then(|| page.into_any_element());
+        page.into_iter()
+            .chain([board.clone().into_any_element()])
+            .collect()
     }
 
     /// `home` は、詳細にある小さな見本の場所。そこから広がり、閉じるとそこへ戻る。

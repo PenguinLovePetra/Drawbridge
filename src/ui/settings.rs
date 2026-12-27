@@ -166,12 +166,7 @@ impl SettingsPage {
             .py_2()
             .child(row(Icon::PaintBrush, "スタイル", style))
             // 1つしかなければ、選ぶことがない。
-            .children(
-                current
-                    .style
-                    .follows_system()
-                    .then(|| row(Icon::Color, "カラー", color)),
-            )
+            .children((choices.len() > 1).then(|| row(Icon::Color, "カラー", color)))
             .child(row(Icon::Sparkle, "アニメーション", motion))
     }
 
