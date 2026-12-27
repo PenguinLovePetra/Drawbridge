@@ -33,6 +33,8 @@ pub struct DetailLayout {
     pub cover: f32,
     /// 状態とメモの列。
     facts: f32,
+    /// ボードの見本の、最小の高さ。
+    pub board: f32,
     /// 履歴のカードの幅。
     pub history: f32,
 }
@@ -58,6 +60,10 @@ impl DetailLayout {
             arrangement,
             cover,
             facts,
+            board: match arrangement {
+                Arrangement::Columns => (facts * 0.5).floor(),
+                _ => 136.,
+            },
             history,
         }
     }
@@ -69,8 +75,12 @@ impl DetailLayout {
             memos,
             history,
         } = parts;
+        let state = match self.arrangement {
+            Arrangement::Columns => v_flex(),
+            _ => v_flex().flex_1(),
+        };
         // カードは、上から順に少しずつ遅れて浮き上がる。
-        let facts = rise(div().child(facts), "facts-in", 60);
+        let facts = rise(state.child(facts), "facts-in", 60);
         let memos = rise(div().flex().flex_1().child(memos), "memos-in", 100);
         let history = rise(div().flex().flex_1().child(history), "history-in", 140);
         let cards = v_flex().flex_1().min_w_0().gap(px(CARD_GAP));
@@ -79,7 +89,7 @@ impl DetailLayout {
         let content = match self.arrangement {
             Arrangement::Stacked => v_flex()
                 .gap(px(COLUMN_GAP))
-                .child(row().items_start().child(summary).child(cards.child(facts)))
+                .child(row().child(summary).child(cards.child(facts)))
                 .child(line(memos))
                 .child(line(history)),
             Arrangement::Beside => v_flex()

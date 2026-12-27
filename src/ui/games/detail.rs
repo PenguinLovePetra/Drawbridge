@@ -1,4 +1,4 @@
-//! 1本のゲームの詳細。起動、ステータス、評価、メモ、プレイ履歴。
+//! 1本のゲームの詳細。起動、ボード、ステータス、評価、メモ、プレイ履歴。
 
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use gpui::{
     Subscription, WeakEntity, Window, deferred, div, point, px, size,
 };
 
+use super::board::BoardMini;
 use super::history::History;
 use super::{
     FLIGHT, GamesPage, confirm_delete, cover, forms, has_extension, play, play_label, set_status,
@@ -38,6 +39,7 @@ pub struct DetailView {
     from: Option<Bounds<Pixels>>,
     /// このページでのカバーの場所。
     cover: Anchor,
+    board: Entity<BoardMini>,
     memos: Entity<Memos>,
     history: Entity<History>,
     shadows: CardShadows,
@@ -73,6 +75,7 @@ impl DetailView {
             let subject = Subject::Game(game_id);
             Memos::new(library.clone(), subject, shadows.clone(), window, cx)
         });
+        let board = cx.new(|cx| BoardMini::new(library.clone(), page.clone(), game_id, cx));
         let history = cx.new(|cx| History::new(library.clone(), game_id, shadows.clone(), cx));
         DetailView {
             library,
@@ -80,6 +83,7 @@ impl DetailView {
             game_id,
             from,
             cover: Anchor::default(),
+            board,
             memos,
             history,
             shadows,
@@ -324,10 +328,18 @@ impl Render for DetailView {
         let layout = DetailLayout::fit(window);
         self.history
             .update(cx, |history, _| history.fit(layout.history));
+        // カバーとプレイボタンの横で余る高さは、ボードが使う。
+        let board = div()
+            .flex()
+            .flex_1()
+            .min_h(px(layout.board))
+            .child(self.board.clone());
         let facts = v_flex()
+            .flex_1()
             .gap_4()
             .child(self.render_time(&game, cx))
-            .child(self.render_state(&game, cx));
+            .child(self.render_state(&game, cx))
+            .child(board);
         let parts = Parts {
             summary: self
                 .render_summary(&game, layout.cover, window, cx)

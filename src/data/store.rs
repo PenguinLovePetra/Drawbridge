@@ -1,6 +1,7 @@
 //! SQLiteへの保存。
 
 mod anime;
+mod board;
 mod riot;
 
 use std::collections::HashMap;
@@ -114,6 +115,28 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX anime_memos_by_anime ON anime_memos(anime_id, created_at);
 ",
+    // board_items.picture: 「board」フォルダの中のファイル名。stack が大きいほど手前にある。
+    "
+    CREATE TABLE board_items (
+        id      INTEGER PRIMARY KEY,
+        game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+        x       REAL NOT NULL,
+        y       REAL NOT NULL,
+        stack   INTEGER NOT NULL,
+        kind    TEXT NOT NULL,
+        text    TEXT NOT NULL,
+        url     TEXT,
+        paper   TEXT,
+        picture TEXT,
+        ratio   REAL
+    );
+    CREATE INDEX board_items_by_game ON board_items(game_id, stack);
+    CREATE TABLE board_yarns (
+        from_id INTEGER NOT NULL REFERENCES board_items(id) ON DELETE CASCADE,
+        to_id   INTEGER NOT NULL REFERENCES board_items(id) ON DELETE CASCADE,
+        PRIMARY KEY (from_id, to_id)
+    );
+",
 ];
 
 /// 名前を変える前の、データのフォルダの名前。
@@ -122,6 +145,8 @@ const OLD_NAME: &str = "BookLib";
 pub struct Store {
     conn: Connection,
     covers_dir: PathBuf,
+    /// ボードに貼った画像。
+    pictures_dir: PathBuf,
     /// 二重起動すると同じプレイを二重に数えてしまうため、開いている間ロックし続ける。
     _lock: File,
 }
@@ -140,9 +165,11 @@ impl Store {
     }
 
     pub fn open(dir: &Path) -> Result<Store> {
-        let covers_dir = dir.join("covers");
-        std::fs::create_dir_all(&covers_dir)
-            .with_context(|| format!("{} を作成できません", covers_dir.display()))?;
+        let (covers_dir, pictures_dir) = (dir.join("covers"), dir.join("board"));
+        for dir in [&covers_dir, &pictures_dir] {
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("{} を作成できません", dir.display()))?;
+        }
         let lock = File::create(dir.join("lock"))?;
         ensure!(lock.try_lock().is_ok(), "Drawbridgeはすでに起動しています");
         let mut conn = Connection::open(dir.join("library.db"))?;
@@ -152,9 +179,11 @@ impl Store {
         let store = Store {
             conn,
             covers_dir,
+            pictures_dir,
             _lock: lock,
         };
         store.relink_covers()?;
+        store.sweep_pictures()?;
         Ok(store)
     }
 
@@ -995,6 +1024,8 @@ pub mod tests {
                  ALTER TABLE games DROP COLUMN position;
                  DROP INDEX games_by_riot;
                  ALTER TABLE games DROP COLUMN riot;
+                 DROP TABLE board_yarns;
+                 DROP TABLE board_items;
                  DROP TABLE riot_matches;
                  DROP TABLE anime_memos;
                  DROP TABLE anime_views;

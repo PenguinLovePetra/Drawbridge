@@ -1,6 +1,5 @@
 //! Riot Gamesの記録の取り込み。
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -11,12 +10,10 @@ use super::library::{Library, LibraryEvent};
 use crate::data::riot::{self, Account, Failure};
 use crate::data::secret::RIOT_KEY;
 use crate::data::store;
-use crate::domain::{RiotId, RiotTitle};
+use crate::domain::{Game, RiotId, RiotTitle};
 
 /// 上限に達したと言われたときに、念のため余分に待つ時間。
 const MARGIN: Duration = Duration::from_secs(1);
-/// カバー画像にできるか試す、よく使うチャンピオンの数。
-const FACES: usize = 5;
 
 /// 取り込みの様子。
 #[derive(Default)]
@@ -63,6 +60,34 @@ impl Library {
         self.riot = RiotImport::default();
         self.report(RIOT_KEY.delete(), cx);
         self.change_settings(cx, |settings| settings.riot_id.clear());
+    }
+
+    /// カバーのないゲームに、公式の絵を付ける。取り込みとは別なので、キーが切れていても付く。
+    pub(super) fn find_riot_covers(&self, cx: &mut Context<Self>) {
+        for game in self.games() {
+            let (Some(title), None) = (game.riot, &game.cover_path) else {
+                continue;
+            };
+            let (id, covers_dir) = (game.id, self.store().covers_dir().to_owned());
+            let cover = cx.background_executor().spawn(async move {
+                store::save_cover(&covers_dir, &id.to_string(), &riot::cover(title)?)
+            });
+            cx.spawn(async move |this, cx| {
+                // 頼まれて探すわけではないので、見つからなくても知らせない。次に開いたときに、また探す。
+                let Ok(cover) = cover.await else {
+                    return;
+                };
+                this.update(cx, |library, cx| {
+                    // 探している間に、自分で選んだかもしれない。
+                    let wanted = |game: &Game| game.cover_path.is_none();
+                    if library.game(id).is_some_and(wanted) {
+                        library.edit(cx, |store| store.replace_cover(id, &cover));
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     /// 新しい対戦を取り込む。`asked` は、自分で頼んだとき。頼んでいなければ、失敗も知らせない。
@@ -142,7 +167,6 @@ async fn import(
     }
     let total = waiting.len();
     let mut count = 0;
-    let mut champions: HashMap<RiotTitle, HashMap<String, usize>> = HashMap::new();
     for (done, (title, id)) in waiting.into_iter().enumerate() {
         this.update(cx, |library, cx| {
             library.riot.progress = Some((done, total));
@@ -166,44 +190,10 @@ async fn import(
             })
         })?
         .context("対戦の記録を保存できませんでした")?;
-        let used = champions.entry(title).or_default();
-        for name in found.into_iter().flat_map(|found| found.champions) {
-            *used.entry(name).or_default() += 1;
+        // 何百件もあると時間がかかるので、ゲームが加わったら、終わるのを待たずに絵を付ける。
+        if done == 0 {
+            this.update(cx, |library, cx| library.find_riot_covers(cx))?;
         }
     }
-    for (title, used) in champions {
-        find_cover(this, title, used, cx).await?;
-    }
     Ok(count)
-}
-
-/// カバーがなければ、いちばんよく使うチャンピオンの絵にする。
-async fn find_cover(
-    this: &WeakEntity<Library>,
-    title: RiotTitle,
-    used: HashMap<String, usize>,
-    cx: &mut AsyncApp,
-) -> Result<()> {
-    let wanting = this.read_with(cx, |library, _| {
-        let mut games = library.games().iter();
-        let game = games.find(|game| game.riot == Some(title) && game.cover_path.is_none())?;
-        Some((game.id, library.store().covers_dir().to_owned()))
-    })?;
-    let Some((id, covers_dir)) = wanting else {
-        return Ok(());
-    };
-    let mut used: Vec<(String, usize)> = used.into_iter().collect();
-    used.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let cover = cx.background_executor().spawn(async move {
-        // ミニオンなど、絵のないものもある。
-        let mut arts = used.iter().take(FACES);
-        let art = arts.find_map(|(name, _)| riot::champion_art(name).ok())?;
-        store::save_cover(&covers_dir, &id.to_string(), &art).ok()
-    });
-    if let Some(cover) = cover.await {
-        this.update(cx, |library, cx| {
-            library.edit(cx, |store| store.replace_cover(id, &cover));
-        })?;
-    }
-    Ok(())
 }

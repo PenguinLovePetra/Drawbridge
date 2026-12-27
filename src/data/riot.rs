@@ -104,7 +104,7 @@ fn read_match(title: RiotTitle, id: &str, puuid: &str, json: &Value) -> Option<R
         .find(|player| player.get("puuid").and_then(Value::as_str) == Some(puuid))?;
     let number = |json: &Value, key: &str| json.get(key).and_then(Value::as_i64);
     let text = |json: &Value, key: &str| Some(json.get(key)?.as_str()?.to_owned());
-    let (started_at, seconds, result, champions) = match title {
+    let (started_at, seconds, result) = match title {
         RiotTitle::League => {
             let length = number(info, "gameDuration")?;
             // パッチ11.20より前は、終わりの時刻がなく、長さがミリ秒で入っている。
@@ -124,7 +124,6 @@ fn read_match(title: RiotTitle, id: &str, puuid: &str, json: &Value) -> Option<R
                 number(info, "gameStartTimestamp")? / 1000,
                 seconds,
                 format!("{outcome} {champion} {score}"),
-                vec![champion],
             )
         }
         RiotTitle::Tft => {
@@ -134,18 +133,10 @@ fn read_match(title: RiotTitle, id: &str, puuid: &str, json: &Value) -> Option<R
             let seconds = played.map_or(whole, |played| played as i64).min(whole);
             // 時刻は、対戦が終わったとき。
             let ended_at = number(info, "game_datetime")? / 1000;
-            let units = me.get("units").and_then(Value::as_array);
-            let champions = units
-                .into_iter()
-                .flatten()
-                // 「TFT15_Jinx」から、名前だけを取り出す。
-                .filter_map(|unit| Some(text(unit, "character_id")?.rsplit('_').next()?.to_owned()))
-                .collect();
             (
                 started_from(info, ended_at, whole),
                 seconds,
                 format!("{}位", number(me, "placement")?),
-                champions,
             )
         }
     };
@@ -154,7 +145,6 @@ fn read_match(title: RiotTitle, id: &str, puuid: &str, json: &Value) -> Option<R
         started_at,
         seconds,
         result,
-        champions,
     })
 }
 
@@ -167,12 +157,31 @@ fn started_from(info: &Value, ended_at: i64, length: i64) -> i64 {
     }
 }
 
-/// チャンピオンの、縦長の絵。
-pub fn champion_art(name: &str) -> Result<Vec<u8>> {
-    let name = http::encode(name);
-    http::image(&format!(
-        "https://ddragon.leagueoflegends.com/cdn/img/champion/loading/{name}_0.jpg"
-    ))
+/// ロゴの入った、縦長の公式の絵。Epic Gamesのストアが、カバーと近い形のものを持っている。
+/// 読めなくなっていたら、Riot Gamesが配っているチャンピオンの絵にする。
+pub fn cover(title: RiotTitle) -> Result<Vec<u8>> {
+    let (product, champion) = match title {
+        RiotTitle::League => ("league-of-legends", "Ahri"),
+        RiotTitle::Tft => ("teamfight-tactics", "Jinx"),
+    };
+    let store =
+        format!("https://store-content-ipv4.ak.epicgames.com/api/en-US/content/products/{product}");
+    let art = http::get(&store, &[]).and_then(|reply| http::image(&portrait(&reply.json()?)?));
+    art.or_else(|_| {
+        http::image(&format!(
+            "https://ddragon.leagueoflegends.com/cdn/img/champion/loading/{champion}_0.jpg"
+        ))
+    })
+}
+
+fn portrait(product: &Value) -> Result<String> {
+    let pages = product.get("pages").and_then(Value::as_array);
+    let mut pages = pages.into_iter().flatten();
+    let url = pages.find_map(|page| {
+        let url = page.pointer("/data/hero/portraitBackgroundImageUrl")?;
+        url.as_str().filter(|url| !url.is_empty())
+    });
+    Ok(url.context("縦長の絵がありません")?.to_owned())
 }
 
 // ---- このPCのRiot Client ----
@@ -252,17 +261,33 @@ mod tests {
     }
 
     #[test]
+    fn the_portrait_is_found_in_a_store_page() {
+        let art = json!({"hero": {"portraitBackgroundImageUrl": "https://example.com/a.png"}});
+        let found = portrait(&json!({"pages": [{"data": {}}, {"data": art}]})).unwrap();
+        assert_eq!(found, "https://example.com/a.png");
+        assert!(portrait(&json!({"errorCode": "not_found"})).is_err());
+    }
+
+    /// 本物のストアが、今も読めるか。`cargo test -- --ignored` のときだけ通信する。
+    #[test]
+    #[ignore = "通信する"]
+    fn covers_are_really_there() {
+        for title in RiotTitle::ALL {
+            let cover = image::load_from_memory(&cover(title).unwrap()).unwrap();
+            assert!(cover.height() > cover.width(), "{}", title.name());
+        }
+    }
+
+    #[test]
     fn a_tft_match_ends_when_the_player_is_out() {
         let json = json!({"info": {
             "game_datetime": 1_700_002_000_000_i64, "game_length": 2000.5,
             "participants": [{
                 "puuid": "me", "placement": 3, "time_eliminated": 1500.2,
-                "units": [{"character_id": "TFT15_Jinx"}, {"character_id": "TFT15_Ashe"}],
             }],
         }});
         let found = read_match(RiotTitle::Tft, "JP1_2", "me", &json).unwrap();
         assert_eq!((found.started_at, found.seconds), (1_700_000_000, 1500));
         assert_eq!(found.result, "3位");
-        assert_eq!(found.champions, ["Jinx", "Ashe"]);
     }
 }

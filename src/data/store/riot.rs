@@ -107,7 +107,6 @@ mod tests {
             started_at,
             seconds: 1800,
             result: result.into(),
-            champions: Vec::new(),
         }
     }
 

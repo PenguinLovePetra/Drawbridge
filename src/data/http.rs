@@ -1,7 +1,9 @@
-//! 通信。使うのは、Riot Gamesの記録を取り込むときと、アニメを探して加えるときだけ。
+//! 通信。使うのは、Riot Gamesの記録を取り込むとき、アニメを探して加えるとき、ボードにリンクを
+//! 貼ったときだけ。
 //!
 //! どれも終わるまで呼び出し元を止めるので、画面のスレッドでは呼ばない。
 
+use std::io::Read as _;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -48,6 +50,25 @@ impl Reply {
         }
     }
 
+    /// 中身の種類。「text/html」など。
+    pub fn kind(&self) -> &str {
+        self.body.mime_type().unwrap_or_default()
+    }
+
+    /// 初めの `limit` バイトまで。長いページは、途中までで足りる。
+    pub fn start(self, limit: u64) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut reader = self.body.into_reader().take(limit);
+        reader.read_to_end(&mut bytes).context("受け取れません")?;
+        Ok(bytes)
+    }
+
+    pub fn image(mut self) -> Result<Vec<u8>> {
+        anyhow::ensure!(self.status == 200, "画像がありません（{}）", self.status);
+        let body = self.body.with_config().limit(MAX_IMAGE).read_to_vec();
+        body.context("画像を受け取れません")
+    }
+
     pub fn json<T: DeserializeOwned>(mut self) -> Result<T> {
         self.body.read_json().context("返ってきた内容を読めません")
     }
@@ -74,10 +95,7 @@ pub fn post_json(url: &str, body: &serde_json::Value) -> Result<Reply> {
 
 /// 画像のファイルを、そのまま受け取る。
 pub fn image(url: &str) -> Result<Vec<u8>> {
-    let mut reply = get(url, &[])?;
-    anyhow::ensure!(reply.status == 200, "画像がありません（{}）", reply.status);
-    let body = reply.body.with_config().limit(MAX_IMAGE).read_to_vec();
-    body.context("画像を受け取れません")
+    get(url, &[])?.image()
 }
 
 /// URLの一部として使えるようにする。

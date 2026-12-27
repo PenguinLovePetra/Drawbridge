@@ -67,6 +67,10 @@ impl Ui {
             .debug_bounds(Box::leak(id.to_owned().into_boxed_str()))
     }
 
+    pub fn place(&mut self, id: &str) -> Bounds<gpui::Pixels> {
+        self.bounds(id).unwrap_or_else(|| panic!("{id} がない"))
+    }
+
     pub fn exists(&mut self, id: &str) -> bool {
         self.bounds(id).is_some()
     }
@@ -89,7 +93,7 @@ impl Ui {
         self.cx.run_until_parked();
     }
 
-    fn right_click(&mut self, id: &str) {
+    pub fn right_click(&mut self, id: &str) {
         let position = self.bounds(id).unwrap().center();
         self.cx
             .simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
@@ -99,7 +103,7 @@ impl Ui {
     }
 
     /// `id` をつかんで、`to` の上で放す。
-    fn drag(&mut self, id: &str, to: &str) {
+    pub fn drag(&mut self, id: &str, to: &str) {
         let (from, to) = (self.bounds(id).unwrap(), self.bounds(to).unwrap());
         let (from, to) = (from.center(), to.center());
         let none = Modifiers::default();

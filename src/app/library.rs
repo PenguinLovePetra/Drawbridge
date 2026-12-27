@@ -67,6 +67,7 @@ impl Library {
         library.update(cx, |library, cx| {
             library.catch_up_with_steam(cx);
             library.import_from_riot(false, cx);
+            library.find_riot_covers(cx);
         });
         Ok(library)
     }

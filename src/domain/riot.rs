@@ -57,8 +57,6 @@ pub struct RiotMatch {
     pub seconds: i64,
     /// 「勝利 Ahri 8/2/11」や「3位」。プレイ履歴のメモにする。
     pub result: String,
-    /// 使ったチャンピオン。いちばん多いものを、カバー画像にする。
-    pub champions: Vec<String>,
 }
 
 #[cfg(test)]

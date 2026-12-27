@@ -22,6 +22,17 @@ cargo run --release
 - **記録** ステータス、0.5刻みの評価、日付つきのメモを残せる。Steamの実績は、解除した数がそのまま出る。すべて解除すると、ステータスが「コンプリート」になる。
 - **カバーに乗せて待つ** 評価、時間、実績、最後のメモが横に出る。
 
+### ボード
+
+ゲームの詳細にあるコルクボードを押すと広がる。ゲームごとに1枚あり、スクショ、動画やページのURL、メモを貼って、紐で結べる。
+
+- **貼る** 画像やURL、文章をコピーして `Ctrl+V`。画像のファイルはドロップでもよい。右上の「貼る」と、コルクの右クリックからも選べる。コルクをダブルクリックするとメモになる。
+- **スクリーンショット**（「貼る」の中） Steamで撮ったもの、ゲームのフォルダの `Screenshots`、Windowsのスクリーンショットとキャプチャのうちそのゲームを遊んでいた時間のものから、まとめて選べる。
+- **リンク** 題名と絵をページから取る。YouTubeなどの動画は、サムネイルが付く。
+- **紐** ピンをつかんで、別の紙まで引く。紐に乗せると、外すボタンが出る。
+- **見る** 押すと、写真は大きく開き、リンクはブラウザーで開き、メモは書き直せる。ホイールで拡大、コルクをつかんで移動。
+- 貼った画像は写しを取るので、元のファイルを消しても残る。
+
 ### LoLとTFTの記録
 
 設定の「Riot Games」か、ゲームの「…」から、Riot ID（`名前#JP1`）とAPIキーを入れてつなぐ。対戦が、勝敗や順位と一緒にプレイ履歴へ入る。つないだ後は、起動したとき、ゲームを閉じたとき、「更新」を押したときに、新しい対戦だけを取り込む。
@@ -61,6 +72,9 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 | `Ctrl+K`、`Ctrl+F` | ゲーム、アニメ、操作を検索 |
 | `Ctrl+N` | ゲームを追加 |
 | `Alt+←`、マウスの戻るボタン | 前の画面へ戻る |
+| `Ctrl+V` | ボードに貼る |
+| `+`、`-`、`0` | ボードを拡大、縮小、全体を見る |
+| 矢印キー、`Delete` | ボードで選んだ紙を動かす、外す |
 | `Tab`、矢印キー、`Enter` | 部品や一覧の中を移動して選ぶ |
 
 ### 記録のルール
@@ -75,7 +89,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 
 ## データの場所
 
-`%LOCALAPPDATA%\Drawbridge` に `library.db`（SQLite）と `covers` フォルダがある。Drawbridgeを閉じてからフォルダごとコピーすればバックアップになる。環境変数 `DRAWBRIDGE_DATA_DIR` で場所を変えられる。
+`%LOCALAPPDATA%\Drawbridge` に `library.db`（SQLite）、カバーの `covers`、ボードの画像の `board` がある。Drawbridgeを閉じてからフォルダごとコピーすればバックアップになる。環境変数 `DRAWBRIDGE_DATA_DIR` で場所を変えられる。
 
 以前の名前（BookLib）のデータは、最初の起動でこの場所へ自動で移る。
 
@@ -86,7 +100,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 | 層 | 役割 | 置かないもの |
 | --- | --- | --- |
 | `src/domain/` | データ型と決まり（並べ替え、取り込みの初期選択、見た話数とステータスの関係、視聴履歴とアニメの突き合わせ、入力の確認、日ごとの集計、設定の読み書きの形） | 画面、保存、時計以外のOSの機能 |
-| `src/data/` | SQLite、Steamのファイル、プロセス、ゲームの起動、視聴履歴のファイル、Riot GamesとAniListとの通信、キーの保管 | 何をどう選ぶかの判断 |
+| `src/data/` | SQLite、Steamのファイル、プロセス、ゲームの起動、視聴履歴のファイル、Riot GamesとAniListとの通信、リンクの題名と絵、スクリーンショット探し、キーの保管 | 何をどう選ぶかの判断 |
 | `src/app/` | 画面が共有する、ただ1つの状態 `Library`。変更はすべてここを通り、保存してから画面へ知らせる | 見た目 |
 | `src/ui/` | 表示と、開いているメニューのような画面だけの状態 | 保存先への直接の読み書き、データの決まり |
 
@@ -96,6 +110,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 | --- | --- |
 | `src/ui/shell.rs` | サイドバー、検索、ウィンドウの枠。機能を増やすときは `Page` に足す |
 | `src/ui/games/` | ゲームのページ。`history.rs` はゲームごとの履歴、`reorder.rs` はつかんで並べ替え、`riot_form.rs` はRiot Gamesとの接続 |
+| `src/ui/games/board/` | ボード。`camera.rs` は見ている範囲、`sheet.rs` は紙の絵、`cork.rs` はコルク、`yarn.rs` は紐とピン、`wall.rs` は貼ってあるもの全体、`mini.rs` は詳細に置く見本 |
 | `src/ui/anime/` | アニメのページ。`add.rs` は探して加えるダイアログ、`history_import.rs` は視聴履歴の取り込み、`detail.rs` は1作品の詳細 |
 | `src/ui/details.rs` | 詳細のカードの並べ方。ゲームとアニメで共通 |
 | `src/ui/activity.rs`、`src/ui/memos.rs` | どの棚でも使う、1年分の記録とメモ。棚ごとの違いは `Shelf` と `Subject` で渡す |
@@ -136,6 +151,6 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 
 アイコンは [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（Microsoft、MITライセンス、`assets/icons/LICENSE`）。
 
-アニメの情報とカバー画像は [AniList](https://anilist.co)、LoLとTFTの対戦の記録と絵は Riot Games API と Data Dragon から取る。どちらも、使う人が頼んだときにそのPCへ取り込むだけで、このリポジトリには含めない。
+アニメの情報とカバー画像は [AniList](https://anilist.co)、LoLとTFTの対戦の記録は Riot Games API、カバーは [Epic Games Store](https://store.epicgames.com/) の作品ページ（なければ Data Dragon）から取る。ボードに貼ったリンクの題名と絵は、そのページから取る。どれも、使う人のPCへ取り込むだけで、このリポジトリには含めない。
 
 Drawbridge isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.

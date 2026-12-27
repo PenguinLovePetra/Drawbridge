@@ -66,6 +66,17 @@ pub fn achievement_times(appid: u32) -> Result<BTreeSet<i64>> {
     Ok(Steam::find()?.achievement_times(appid))
 }
 
+/// Steamのスクリーンショットが入るフォルダ。使っている人の数だけある。
+pub fn screenshot_dirs(appid: u32) -> Vec<PathBuf> {
+    let Ok(steam) = Steam::find() else {
+        return Vec::new();
+    };
+    let users = std::fs::read_dir(steam.dir.join("userdata"));
+    let users = users.into_iter().flatten().flatten();
+    let shots = format!("760/remote/{appid}/screenshots");
+    users.map(|user| user.path().join(&shots)).collect()
+}
+
 struct Installed {
     appid: u32,
     name: String,
