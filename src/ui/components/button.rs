@@ -225,6 +225,8 @@ impl RenderOnce for Button {
                 let reach = if is_over { 3.5 } else { 2. };
                 double_outline(theme.card, theme.mark, reach)
             }
+            // 浮いたガラスの影は、ガラスが描く。
+            ButtonKind::Raised if theme.is_glass() => Vec::new(),
             ButtonKind::Raised | ButtonKind::Accent | ButtonKind::Danger => theme.shadow(12.),
             ButtonKind::Standard | ButtonKind::Subtle => Vec::new(),
         };

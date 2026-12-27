@@ -1156,7 +1156,7 @@ impl Render for BoardView {
         let radius = theme.radius.card;
         let edge = frame_width(radius) + 14.;
         let pointer = (!cx.reduce_motion()).then_some(self.pointer);
-        let (page, shadow) = (theme.page, theme.shadow(18.));
+        let (page, shadow) = (theme.page, theme.board_shadow(18.));
         let curves = self.lines.iter(&self.wall).map(|(yarn, curve, grown)| {
             // 札に乗せたら、そこから伸びる線をたどれるようにする。
             let from_card =

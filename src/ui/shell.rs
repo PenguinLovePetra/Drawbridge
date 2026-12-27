@@ -16,8 +16,8 @@ use super::components::layers::{self, FocusNext, FocusPrevious, has_modal, show_
 use super::components::motion::{Glider, Sweep, rise, sweep};
 use super::components::palette::{self, PaletteItem};
 use super::components::{
-    Anchor, Button, Layers, Severity, TestId as _, Toast, glass, h_flex, lively, surface, survey,
-    tooltip, v_flex,
+    Anchor, Button, Layers, Severity, TestId as _, Toast, glass, h_flex, lively, survey, tooltip,
+    v_flex,
 };
 use super::effects::set_motion;
 use super::games::{self, GamesPage};
@@ -245,17 +245,19 @@ impl AppView {
             .flex_shrink_0()
             .w(px(page_left(window)))
             .h_full()
-            .px(px(padding))
+            .pl(px(padding))
+            .pr(px(padding - float))
             .pb(px(padding))
             .gap_1()
             .map(|this| match glass {
                 true => {
                     let radius = theme.radius.control + padding - float;
-                    let slab = surface(theme.rail, radius, 24., cx)
-                        .absolute()
-                        // 隣のページは後から描くので、そこまで届く影は、縁で切れて線に見える。
-                        .shadow(theme.shadow(5.));
-                    this.pt(px(float / 2.)).child(slab.inset(px(float)))
+                    // 隣のページは後から描くので、そこまで届く影は、縁で切れて線に見える。
+                    let pane = glass::pane(radius, Pane::at(24.).shadow(5.));
+                    // 右の縁は、ページの左端にぴったり合わせる。離すと、ページの端で切れた影が、
+                    // その間に縦の線になって見える。
+                    let slab = div().absolute().inset(px(float)).right_0().child(pane);
+                    this.pt(px(float / 2.)).child(slab)
                 }
                 false => this
                     .border_r_1()
@@ -324,7 +326,6 @@ fn search_button(cx: &App) -> impl IntoElement + use<> {
         .gap_3()
         .rounded(px(theme.radius.pill))
         .relative()
-        .shadow(theme.shadow(16.))
         .map(|this| match theme.is_glass() {
             true => this
                 .child(glass::pane(theme.radius.pill, Pane::at(16.)))
@@ -336,7 +337,8 @@ fn search_button(cx: &App) -> impl IntoElement + use<> {
             false => this
                 .border_1()
                 .border_color(theme.stroke)
-                .bg(theme.button_if_solid()),
+                .bg(theme.button_if_solid())
+                .shadow(theme.shadow(16.)),
         })
         .text_color(theme.text_secondary)
         .hover(move |style| style.bg(hover))

@@ -120,6 +120,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 | `src/ui/activity.rs`、`src/ui/memos.rs` | どの棚でも使う、1年分の記録とメモ。棚ごとの違いは `Shelf` と `Subject` で渡す |
 | `src/ui/settings.rs` | 設定のページ |
 | `src/ui/components/` | 自作のUI部品。`page.rs` はページの骨組み、`cover.rs` と `tilt.rs` はカバーとその傾き、`peek.rs` は乗せて待つと出る詳細、`heatmap.rs` は1年分のタイル、`calendar.rs` は月のカレンダー、`scroll.rs` は滑らかなスクロール、`motion.rs` は動き、`survey.rs` は「近未来」の飾り、`glass.rs` は「グラス」の壁紙とガラスと触れた光、`lively.rs` は押したときのアイコンの演出 |
+| `vendor/gpui_renderer_d3d11/` | GPUIが画面を描く部品の写し。後ろを透かすガラスを足してある（[説明](vendor/gpui_renderer_d3d11/README.md)） |
 | `src/ui/icon.rs` | 使っているアイコンの一覧 |
 | `src/ui/effects.rs` | アニメーションの設定 |
 | `src/ui/theme.rs`、`src/ui/theme/definition.rs` | `assets/themes/` の定義ファイルから、いまの見た目を作る |
@@ -135,7 +136,7 @@ Prime VideoとNetflixには、外のアプリが履歴を読むための公式�
 - 見れば分かることは書かない。補足はツールチップに入れ、件数や説明文を飾りとして置かない。
 - 文字や数字を「・」で繋いで並べない。色は意味のあるところにだけ使う。
 - 並んだカードは `CardShadows` で影を先にまとめて描く。1枚ずつ落とすと、隣のカードの面がくすむ。
-- 「グラス」では、ガラスの上にガラスを重ねない。面は `surface` が敷くので、中に置くものは `theme.control` などの薄い白で塗る。GPUIは後ろに描いたものをぼかせないので、ガラスに映るのは壁紙だけになる。
+- 「グラス」では、ガラスの上にガラスを重ねない。面は `surface` が敷くので、中に置くものは `theme.control` などの薄い白で塗る。影もガラスが自分で描くので、`shadow` を付けない。付けると、透けた面の中まで暗くなる。
 - ゲームの起動のようにWindowsへ頼む処理は、画面のスレッドで行わない。待つ間に画面の処理が割り込んで落ちる。
 
 ## テーマを増やす

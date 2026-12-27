@@ -222,6 +222,14 @@ impl Theme {
         self.shade().at(elevation)
     }
 
+    /// ボードの枠の影。ガラスでは奥まった面なので、落とさない。落とすと、透けた地が暗くなる。
+    pub fn board_shadow(&self, elevation: f32) -> Vec<BoxShadow> {
+        match self.is_glass() {
+            true => Vec::new(),
+            false => self.shadow(elevation),
+        }
+    }
+
     /// 操作の対象を示す枠。内向きの影なので、配置はずれない。
     pub fn focus_ring(&self) -> Vec<BoxShadow> {
         ring(self.accent_text)

@@ -8,6 +8,8 @@ description = "PCゲームのライブラリ管理・プレイ記録アプリ"
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
+# 描く部品。後ろを透かすガラスを足した、手元のものを使う（下の patch）。
+gpui_renderer_d3d11 = "0.3.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 anyhow = "1"
 chrono = "0.4"
@@ -38,3 +40,6 @@ debug = "line-tables-only"
 [profile.release]
 lto = "thin"
 strip = true
+
+[patch.crates-io]
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }

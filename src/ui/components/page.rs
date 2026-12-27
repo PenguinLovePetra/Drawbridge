@@ -31,7 +31,7 @@ pub fn page_header(
     let page = theme(cx).page;
     let glass = theme(cx).is_glass();
     let strength = scroll.map_or(0., |scroll| (scroll.scrolled() / FADE).clamp(0., 1.));
-    // 地が1色ではないので、同じ絵を重ねて溶かす。
+    // 地が1色ではないので、色では溶かせない。くぐる中身を、ガラスのようにぼかす。
     let dissolve = glass::veil(PAGE_TOP, FADE, strength, cx);
     let scroll = scroll.filter(|_| !glass).cloned();
     let veil = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {

@@ -245,13 +245,19 @@ pub fn heading_mark(cx: &App) -> Option<impl IntoElement + use<>> {
 
 /// 浮いた面。輪郭と影はスタイルで決まるので、面を作るときは必ずこれを使う。
 pub fn surface(fill: Hsla, radius: f32, elevation: f32, cx: &App) -> Div {
+    match theme(cx).is_glass() {
+        // 影も、ガラスが自分で描く。先に描くと、透けた面の中まで暗くなる。
+        true => slab(fill, radius, glass::Pane::at(elevation), cx),
+        false => slab(fill, radius, glass::Pane::at(0.), cx).shadow(theme(cx).shadow(elevation)),
+    }
+}
+
+/// 影のない面。ガラスなら `pane` を敷く。
+fn slab(fill: Hsla, radius: f32, pane: glass::Pane, cx: &App) -> Div {
     let theme = theme(cx);
-    let base = div()
-        .relative()
-        .rounded(px(radius))
-        .shadow(theme.shadow(elevation));
+    let base = div().relative().rounded(px(radius));
     match theme.is_glass() {
-        true => base.child(glass::pane(radius, glass::Pane::at(elevation))),
+        true => base.child(glass::pane(radius, pane)),
         false => base.border_1().border_color(theme.stroke).bg(fill),
     }
 }
@@ -259,8 +265,10 @@ pub fn surface(fill: Hsla, radius: f32, elevation: f32, cx: &App) -> Div {
 /// ページに置くカード。
 pub fn card(cx: &App) -> Div {
     let theme = theme(cx);
-    surface(theme.card, theme.radius.card, 16., cx).children(corner_marks(cx))
+    surface(theme.card, theme.radius.card, CARD_ELEVATION, cx).children(corner_marks(cx))
 }
+
+const CARD_ELEVATION: f32 = 16.;
 
 /// 並んだカードの影。
 ///
@@ -277,9 +285,15 @@ impl CardShadows {
             move |_, _, _| cards.borrow_mut().clear(),
             move |_, _, window, cx| {
                 let theme = theme(cx);
-                let (radius, shadow) = (px(theme.radius.card), theme.shadow(16.));
+                let (radius, glass) = (theme.radius.card, theme.is_glass());
+                let shadow = theme.shadow(CARD_ELEVATION);
                 for &card in painted.borrow().iter() {
-                    window.paint_drop_shadows(card, radius.into(), &shadow);
+                    match glass {
+                        true => {
+                            glass::Pane::at(CARD_ELEVATION).paint_shadow(card, radius, window);
+                        }
+                        false => window.paint_drop_shadows(card, px(radius).into(), &shadow),
+                    }
                 }
             },
         )
@@ -294,8 +308,10 @@ impl CardShadows {
             move |area, _, _| cards.borrow_mut().push(area.dilate(px(border))),
             |_, _, _, _| {},
         );
-        card(cx)
-            .shadow(Vec::new())
+        let theme = theme(cx);
+        let pane = glass::Pane::at(CARD_ELEVATION).shadow(0.);
+        slab(theme.card, theme.radius.card, pane, cx)
+            .children(corner_marks(cx))
             .child(marker.absolute().inset_0())
     }
 }

@@ -129,24 +129,24 @@ pub fn paint_sheet(
     let place = |spot: Spot| at + point(px(spot.x * scale), px(spot.y * scale));
     let Extent { min, max } = sheet.extent();
     let paper = Bounds::from_corners(place(min), place(max));
+    let glass = sheet.look == BoardLook::Glass;
     let shadow = |down: f32, blur: f32, ink: f32| {
         let offset = px(down * 0.4 * zoom);
         BoxShadow::new(offset, px(down * zoom), black().opacity(ink)).blur_radius(px(blur * zoom))
     };
-    window.paint_drop_shadows(
-        paper,
-        px(sheet.radius() * scale).into(),
-        &[
-            shadow(2., 4., 0.2),
-            shadow(6. + 16. * lift, 13. + 22. * lift, 0.24),
-        ],
-    );
+    let shadows = [
+        shadow(2., 4., 0.2),
+        shadow(6. + 16. * lift, 13. + 22. * lift, 0.24),
+    ];
+    if !glass {
+        window.paint_drop_shadows(paper, px(sheet.radius() * scale).into(), &shadows);
+    }
     let canvas = sheet.canvas();
     let bounds = Bounds::new(
         place(Spot::new(-canvas.pin.0, -canvas.pin.1)),
         size(px(canvas.width * scale), px(canvas.height * scale)),
     );
-    if sheet.look == BoardLook::Glass {
+    if glass {
         let pane = Pane::at(16. + 12. * lift).scaled(zoom.min(1.6));
         pane.paint(paper, sheet.radius() * scale, window, cx);
     }

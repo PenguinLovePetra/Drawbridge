@@ -1,7 +1,8 @@
-//! 光を曲げるガラス。`trim = "glass"` のスタイルで使う。
+//! 後ろを透かして、縁で光を曲げるガラス。`trim = "glass"` のスタイルで使う。
 //!
-//! GPUIは、後ろに描いたものをぼかせない。代わりに、自分で作った壁紙を、くっきりしたものと
-//! ぼかしたものの2枚用意し、ガラスの面には、ぼかしたほうをウィンドウに位置を合わせて貼る。
+//! GPUIには、後ろに描いたものをぼかす描き方がない。描く部品（vendor/gpui_renderer_d3d11）に
+//! 手を加えて、ガラスの番が来たら、そこまでに描いたものを写し取り、ぼかして、縁で曲げて描く。
+//! ここでは、面ごとの厚みやぼかしの強さを決めて、その部品へ渡す。
 //! ガラスの上にガラスは重ねない。中に置く部品は、薄い白で塗るだけにする。
 
 use std::future::Future;
@@ -9,11 +10,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Asset, Background, Bounds, BoxShadow, ContentMask,
-    ElementId, HitboxBehavior, IntoElement, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, RenderImage, RenderOnce, Styled as _, Window, black, canvas,
-    div, fill, linear_color_stop, linear_gradient, point, px, size, white,
+    AnimationExt as _, AnyElement, App, Asset, Bounds, BoxShadow, ContentMask, ElementId,
+    HitboxBehavior, IntoElement, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, RenderImage, RenderOnce, Styled as _, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, px, size, white,
 };
+use gpui_renderer_d3d11::{Glass, GlassKind};
 use image::{Frame, Rgba, RgbaImage};
 
 use super::motion::entrance;
@@ -22,9 +24,7 @@ use crate::ui::theme::theme;
 /// 壁紙の画素の数。なだらかな絵なので、ウィンドウの大きさに引き伸ばしても粗さは見えない。
 const WIDTH: usize = 1280;
 const HEIGHT: usize = 800;
-/// すりガラスのぼけ具合。
-const BLUR: usize = 26;
-/// 壁紙の明るさの上限（WCAGの相対輝度）。どこに置いても、上の文字が読める。
+/// 後ろに見えるものの明るさの上限（WCAGの相対輝度）。後ろが何でも、上の文字が読める。
 const BRIGHTEST: f32 = 0.07;
 
 type Color = [f32; 3];
@@ -103,7 +103,7 @@ fn dimmed(color: Color) -> Color {
     }
 }
 
-/// くっきりした壁紙。
+/// 壁紙。
 fn waves(width: usize, height: usize) -> Vec<Color> {
     let (night, dusk, sea) = (channels(0x0b1138), channels(0x2a0f45), channels(0x062a45));
     let turn = std::f32::consts::TAU;
@@ -144,45 +144,6 @@ fn waves(width: usize, height: usize) -> Vec<Color> {
     (0..width * height).map(pixel).collect()
 }
 
-/// 縦と横に3回ずつ均して、ガウスぼかしに近づける。
-fn blurred(mut pixels: Vec<Color>, width: usize, height: usize, reach: usize) -> Vec<Color> {
-    let mut line = Vec::new();
-    let mut smooth = |count: usize, at: &dyn Fn(usize) -> usize, pixels: &mut Vec<Color>| {
-        for _ in 0..3 {
-            line.clear();
-            line.extend((0..count).map(|ix| pixels[at(ix)]));
-            let near = |ix: isize| line[ix.clamp(0, count as isize - 1) as usize];
-            let reach = reach as isize;
-            let mut sum = [0.; 3];
-            for ix in -reach..=reach {
-                sum = std::array::from_fn(|c| sum[c] + near(ix)[c]);
-            }
-            for ix in 0..count {
-                pixels[at(ix)] = sum.map(|value| value / (reach * 2 + 1) as f32);
-                let (next, last) = (near(ix as isize + reach + 1), near(ix as isize - reach));
-                sum = std::array::from_fn(|c| sum[c] + next[c] - last[c]);
-            }
-        }
-    };
-    for y in 0..height {
-        smooth(width, &|x| y * width + x, &mut pixels);
-    }
-    for x in 0..width {
-        smooth(height, &|y| y * width + x, &mut pixels);
-    }
-    pixels
-}
-
-/// ガラスの後ろに見える壁紙。ぼけると色が鈍るので、鮮やかさを戻す。
-fn frosted(pixels: Vec<Color>, width: usize, height: usize, reach: usize) -> Vec<Color> {
-    let vivid = |color: Color| {
-        let gray = (color[0] + color[1] + color[2]) / 3.;
-        dimmed(color.map(|value| (gray + (value - gray) * 1.35).clamp(0., 1.)))
-    };
-    let pixels = blurred(pixels, width, height, reach);
-    pixels.into_iter().map(vivid).collect()
-}
-
 /// 色の段が縞に見えないように、画素ごとにわずかな差を付ける。
 fn picture(pixels: &[Color]) -> RgbaImage {
     RgbaImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
@@ -201,19 +162,15 @@ fn picture(pixels: &[Color]) -> RgbaImage {
 struct Wallpaper;
 
 impl Asset for Wallpaper {
-    /// ぼかしたものか。
-    type Source = bool;
+    type Source = ();
     type Output = Arc<RenderImage>;
 
     #[allow(clippy::manual_async_fn)]
-    fn load(soft: bool, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+    fn load((): (), _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
-            let pixels = waves(WIDTH, HEIGHT);
-            let pixels = match soft {
-                true => frosted(pixels, WIDTH, HEIGHT, BLUR),
-                false => pixels,
-            };
-            Arc::new(RenderImage::new(vec![Frame::new(picture(&pixels))]))
+            Arc::new(RenderImage::new(vec![Frame::new(picture(&waves(
+                WIDTH, HEIGHT,
+            )))]))
         }
     }
 }
@@ -263,10 +220,10 @@ fn paint_glow(
     }
 }
 
-/// ウィンドウに位置を合わせた、くっきりした壁紙。
+/// ウィンドウに位置を合わせた壁紙。
 fn paint_wallpaper(area: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let whole = Bounds::new(Point::default(), window.viewport_size());
-    match window.use_asset::<Wallpaper>(&false, cx) {
+    match window.use_asset::<Wallpaper>(&(), cx) {
         Some(picture) => window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
             // 失敗するのは描画の仕組みが画像を受け取れないときだけで、地の色が残る。
             let _ = window.paint_image(whole, whole, px(0.).into(), picture, 0, false);
@@ -278,142 +235,124 @@ fn paint_wallpaper(area: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 /// ガラスの厚みと濃さ。
 #[derive(Clone, Copy)]
 pub struct Pane {
+    /// 影の大きさを決める、浮いている高さ。
+    elevation: f32,
+    /// ぼかしの強さ（標準偏差）。
+    blur: f32,
     /// 光が曲がる、縁の幅。
     bezel: f32,
-    /// 上の文字のために重ねる、暗さと明るさ。
-    dim: f32,
+    /// 後ろに見えるものの明るさの上限と、上に重ねる白の濃さ。
+    brightest: f32,
     light: f32,
 }
 
 impl Pane {
-    /// 高く浮くものほど厚い。厚いガラスは強く光を曲げ、後ろを隠す。
+    /// 高く浮くものほど厚い。厚いガラスは強く光を曲げ、後ろを強くぼかす。
     pub fn at(elevation: f32) -> Pane {
         Pane {
+            elevation,
+            blur: (5. + elevation * 0.35).min(24.),
             bezel: (7. + elevation * 0.4).min(22.),
-            dim: (elevation * 0.012).clamp(0.12, 0.38),
-            light: 0.1,
+            brightest: BRIGHTEST,
+            light: 0.08,
         }
     }
 
     /// 奥まった、暗いガラス。
     pub fn sunken() -> Pane {
         Pane {
+            elevation: 0.,
+            blur: 14.,
             bezel: 16.,
-            dim: 0.42,
-            light: 0.02,
+            brightest: 0.028,
+            light: 0.,
         }
     }
 
     pub fn scaled(self, scale: f32) -> Pane {
         Pane {
+            elevation: self.elevation * scale,
+            blur: self.blur * scale,
             bezel: self.bezel * scale,
             ..self
         }
     }
 
+    /// 影の大きさだけを変える。
+    pub fn shadow(self, elevation: f32) -> Pane {
+        Pane { elevation, ..self }
+    }
+
     pub fn paint(self, area: Bounds<Pixels>, radius: f32, window: &mut Window, cx: &mut App) {
-        let (width, height) = (area.size.width.as_f32(), area.size.height.as_f32());
-        let short = width.min(height) / 2.;
+        let short = area.size.width.min(area.size.height).as_f32() / 2.;
         if short <= 1. {
             return;
         }
-        let radius = radius.min(short);
-        let whole = Bounds::new(Point::default(), window.viewport_size());
-        let frost = window.use_asset::<Wallpaper>(&true, cx);
-        let flat = theme(cx).card;
-        // `bend` だけ内側を、縁に引き寄せて見せる。
-        let sheet = |inset: f32, bend: f32, window: &mut Window| {
-            let part = area.dilate(px(-inset));
-            let radius = px((radius - inset).max(0.));
-            let Some(frost) = frost.clone() else {
-                return window.paint_quad(fill(part, flat).corner_radii(radius));
-            };
-            let stretch = |half: f32| half / (half - bend.min(half * 0.6));
-            let (sx, sy) = (stretch(width / 2.), stretch(height / 2.));
-            let center = area.center();
-            let image = Bounds::new(
-                point(
-                    center.x + (whole.left() - center.x) * sx,
-                    center.y + (whole.top() - center.y) * sy,
-                ),
-                size(whole.size.width * sx, whole.size.height * sy),
-            );
-            let _ = window.paint_image(part, image, radius.into(), frost, 0, false);
+        let pointer = match cx.reduce_motion() {
+            true => None,
+            false => follow(area, window),
         };
-        let bezel = self.bezel.min(short * 0.6);
-        // 縁の丸みは、外側ほど急に落ちる。ガラスの中へ入った光は、傾いた所ほど強く曲がる。
-        let bend = |inset: f32| {
-            let slope = (1. - inset / bezel).clamp(0., 1.);
-            slope * slope * bezel * 5.
+        let glass = Glass {
+            kind: GlassKind::Pane,
+            radius: radius.min(short),
+            bezel: self.bezel.min(short * 0.6),
+            // 光が届かないほど遠ければ、どこにあっても同じ。
+            pointer: pointer.map_or(point(1e6, 1e6), |at| at.map(Pixels::as_f32)),
+            ..self.glass()
         };
-        sheet(0., bend(0.), window);
+        paint(glass, area, window);
+    }
 
-        // 左上からの光を受ける縁。向かいの角にも、弱く回り込む。
-        let edge = fill(area, white()).corner_radii(px(radius));
-        let mut lit = |light: Background| {
-            let mut edge = edge.clone();
-            edge.background = light;
-            window.paint_quad(edge);
+    /// 面が落とす影だけを描く。
+    pub fn paint_shadow(self, area: Bounds<Pixels>, radius: f32, window: &mut Window) {
+        let glass = Glass {
+            kind: GlassKind::Shadow,
+            radius,
+            ..self.glass()
         };
-        let fading = |angle: f32, alpha: f32, end: f32| {
-            linear_gradient(
-                angle,
-                linear_color_stop(white().opacity(alpha), 0.),
-                linear_color_stop(white().opacity(0.), end),
-            )
-        };
-        lit(white().opacity(0.16).into());
-        lit(fading(150., 0.62, 0.55));
-        lit(fading(330., 0.34, 0.4));
-        if !cx.reduce_motion() {
-            follow(area, radius, window, cx);
-        }
+        paint(glass, area, window);
+    }
 
-        const RINGS: usize = 7;
-        for ring in 0..=RINGS {
-            let share = ring as f32 / RINGS as f32;
-            let inset = 1. + (bezel - 1.).max(0.) * share;
-            sheet(inset, bend(inset), window);
+    fn glass(self) -> Glass {
+        Glass {
+            blur: self.blur,
+            brightest: self.brightest,
+            gray: 1.,
+            cover: self.light,
+            rim: 1.,
+            elevation: self.elevation,
+            ..Glass::default()
         }
-        let inner = area.dilate(px(-1.));
-        let corner = px((radius - 1.).max(0.));
-        let tint = linear_gradient(
-            180.,
-            linear_color_stop(white().opacity(self.light * 1.3), 0.),
-            linear_color_stop(white().opacity(self.light * 0.6), 1.),
-        );
-        window.paint_quad(fill(inner, black().opacity(self.dim)).corner_radii(corner));
-        window.paint_quad(fill(inner, tint).corner_radii(corner));
-        // 厚みの内側で跳ね返る光。
-        let glint = |down: f32, blur: f32, alpha: f32| {
-            BoxShadow::new(px(0.), px(down), white().opacity(alpha))
-                .blur_radius(px(blur))
-                .inset()
-        };
-        let glints = [
-            glint(1., 2., 0.16),
-            glint(bezel * 0.2, bezel, 0.1),
-            glint(-bezel * 0.15, bezel, 0.05),
-        ];
-        window.paint_inset_shadows(inner, corner.into(), &glints);
     }
 }
 
-/// マウスの近くの縁を明るくして、動きに合わせて描き直す。
-fn follow(area: Bounds<Pixels>, radius: f32, window: &mut Window, cx: &mut App) {
+/// 長さを画面の画素に直して、描く部品へ渡す。
+fn paint(glass: Glass, area: Bounds<Pixels>, window: &mut Window) {
+    let scale = window.scale_factor();
+    let glass = Glass {
+        radius: glass.radius * scale,
+        blur: glass.blur * scale,
+        bezel: glass.bezel * scale,
+        pointer: glass.pointer.map(|length| length * scale),
+        elevation: glass.elevation * scale,
+        ..glass
+    };
+    window.paint_quad(fill(area, glass.background()));
+}
+
+/// 近くにあるマウスの、面の中心からの位置。近くの縁が明るくなるように、動くたびに描き直す。
+fn follow(area: Bounds<Pixels>, window: &mut Window) -> Option<Point<Pixels>> {
     const REACH: f32 = 170.;
     let near = area.dilate(px(REACH));
     let pointer = window.mouse_position();
     let shown = near.contains(&pointer);
-    if shown {
-        paint_glow(area, radius, pointer, REACH, 0.85, window, cx);
-    }
     let view = window.current_view();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase.bubble() && (shown || near.contains(&event.position)) {
             cx.notify(view);
         }
     });
+    shown.then(|| pointer - area.center())
 }
 
 /// 面の一番下に敷くガラス。面そのものは塗らず、最初の子としてこれを置く。
@@ -435,34 +374,27 @@ pub fn backdrop(cx: &App) -> Option<gpui::Div> {
     })
 }
 
-/// 上端の見出しの後ろで、中身を壁紙へ溶かす幕。`solid` までは隠し、その先の `fade` で消える。
-pub fn veil(solid: f32, fade: f32, strength: f32, cx: &App) -> Option<impl IntoElement + use<>> {
-    const STEPS: usize = 16;
-    let step = fade / STEPS as f32;
-    let shown = theme(cx).is_glass() && strength > 0.;
-    shown.then(|| {
-        let slice = |top: f32, height: f32, share: f32| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(px(top))
-                .h(px(height))
-                .opacity(share * strength)
-                .children(backdrop(cx))
+/// 上端の見出しの後ろで、くぐる中身をぼかす幕。下の端の `fade` の間に消えるので、境目は見えない。
+pub fn veil(height: f32, fade: f32, strength: f32, cx: &App) -> Option<impl IntoElement + use<>> {
+    (theme(cx).is_glass() && strength > 0.).then(|| {
+        let veil = move |area: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let glass = Glass {
+                kind: GlassKind::Veil,
+                blur: 13.,
+                bezel: fade,
+                brightest: BRIGHTEST * 1.4,
+                ..Glass::default()
+            };
+            paint(glass, area, window);
         };
-        let fading = (0..STEPS).map(|ix| {
-            let left = 1. - (ix as f32 + 0.5) / STEPS as f32;
-            // 両端をなだらかにすると、帯の始まりと終わりが見えない。
-            let share = left * left * (3. - 2. * left);
-            slice(solid + ix as f32 * step, step, share)
-        });
-        let slices: Vec<_> = fading.collect();
         div()
             .absolute()
-            .inset_0()
-            .child(slice(0., solid, 1.))
-            .children(slices)
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(height + fade))
+            .opacity(strength)
+            .child(canvas(|_, _, _| {}, veil).size_full())
     })
 }
 
@@ -594,29 +526,26 @@ impl RenderOnce for Touch {
 mod tests {
     use super::*;
 
-    /// 壁紙のいちばん明るい所に置いたガラスでも、文字が読める。
+    /// 後ろが真っ白でも、ガラスの上の文字が読める。
     #[test]
-    fn text_on_glass_is_readable_everywhere() {
-        let (width, height) = (WIDTH / 8, HEIGHT / 8);
-        let page = waves(width, height);
-        let back = frosted(page.clone(), width, height, BLUR / 8);
-        let brightest = |pixels: &[Color]| {
+    fn text_on_glass_is_readable_over_anything() {
+        let brightest = |pixels: Vec<Color>| {
             let brighter = |a: &Color, b: &Color| luminance(*a).total_cmp(&luminance(*b));
-            pixels.iter().copied().max_by(brighter).unwrap()
+            pixels.into_iter().max_by(brighter).unwrap()
         };
         let contrast =
             |front: Color, back: Color| (luminance(front) + 0.05) / (luminance(back) + 0.05);
-        let glass = |elevation: f32| {
-            let pane = Pane::at(elevation);
-            let dark = brightest(&back).map(|value| value * (1. - pane.dim));
-            mix(dark, [1.; 3], pane.light)
+        // 上限に張り付いた灰色。描く部品は、どんな色もこれより暗くする。
+        let glass = |pane: Pane| {
+            let gray = 1.055 * pane.brightest.powf(1. / 2.4) - 0.055;
+            mix([gray; 3], [1.; 3], pane.light)
         };
         let secondary = theme_color("text_secondary");
         for (place, behind) in [
-            ("ページ", brightest(&page)),
-            ("ボタン", glass(12.)),
-            ("カード", glass(16.)),
-            ("メニュー", glass(36.)),
+            ("ページ", brightest(waves(WIDTH / 8, HEIGHT / 8))),
+            ("カード", glass(Pane::at(16.))),
+            ("メニュー", glass(Pane::at(36.))),
+            ("ボードの地", glass(Pane::sunken())),
         ] {
             let ratio = contrast(secondary, behind);
             assert!(ratio >= 4.5, "{place}の補足: {ratio:.2}");
@@ -628,16 +557,5 @@ mod tests {
         let line = file.lines().find(|line| line.starts_with(name)).unwrap();
         let hex = line.split('#').nth(1).unwrap();
         channels(u32::from_str_radix(&hex[..6], 16).unwrap())
-    }
-
-    #[test]
-    fn blurring_keeps_the_brightness() {
-        let mut pixels = vec![[0.; 3]; 40 * 30];
-        pixels[15 * 40 + 20] = [1.; 3];
-        let soft = blurred(pixels, 40, 30, 3);
-        let sum: f32 = soft.iter().map(|color| color[0]).sum();
-        assert!((sum - 1.).abs() < 0.01, "{sum}");
-        assert!(soft[15 * 40 + 20][0] < 0.1);
-        assert!(soft[15 * 40 + 23][0] > 0.);
     }
 }

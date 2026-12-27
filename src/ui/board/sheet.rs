@@ -68,6 +68,8 @@ const TITLE: (f32, f32) = (14., 19.);
 const NOTE: (f32, f32) = (180., 15.);
 const NOTE_TOP: f32 = 30.;
 const WRITING: (f32, f32) = (16., 22.);
+/// めくれた角の、下の辺と右の辺での長さ。
+const FOLD: (f32, f32) = (34., 25.);
 
 impl Sheet {
     pub fn of(item: &Pinned, look: BoardLook) -> Sheet {
@@ -114,7 +116,9 @@ impl Sheet {
             Scrap::Note { text, paper } => {
                 let (width, inset) = NOTE;
                 let text = wrap(text, (width - inset * 2.) / WRITING.0, 12);
-                let height = (note_top(look) + text.len() as f32 * WRITING.1 + 18.).max(150.);
+                // めくれた角に、文字がかからないようにする。
+                let foot = if look == BoardLook::Paper { 28. } else { 18. };
+                let height = (note_top(look) + text.len() as f32 * WRITING.1 + foot).max(150.);
                 (
                     width,
                     height,
@@ -223,10 +227,17 @@ impl Sheet {
             Face::Note { paper, .. } => paper_color(*paper),
         };
         let radius = self.radius();
-        let sheet = |fill: &str| {
-            format!(
+        let folded = self.look == BoardLook::Paper && matches!(self.face, Face::Note { .. });
+        let sheet = |fill: &str| match folded {
+            // めくれた分だけ、紙の角がない。
+            true => format!(
+                "<path d='M0 0H{paper_width}V{}L{} {paper_height}H0Z' fill='{fill}'/>",
+                paper_height - FOLD.1,
+                paper_width - FOLD.0,
+            ),
+            false => format!(
                 "<rect width='{paper_width}' height='{paper_height}' rx='{radius}' fill='{fill}'/>"
-            )
+            ),
         };
         match self.look {
             // 白い札。上の帯に、何の札かを書く。
@@ -307,25 +318,9 @@ impl Sheet {
                     let at = (NOTE.1, note_top(self.look) + ix as f32 * WRITING.1 + 15.);
                     push_text(&mut svg, line, at, WRITING.0, Pen::Hand, self.look);
                 }
-                if self.look != BoardLook::Paper {
-                    svg += "</g></svg>";
-                    return svg;
+                if folded {
+                    push_fold(&mut svg, (paper_width, paper_height), fill);
                 }
-                // 右下の角が、少しめくれている。
-                let (x, y) = (paper_width, paper_height);
-                let _ = write!(
-                    svg,
-                    "<path d='M{} {y}L{x} {}L{x} {y}Z' fill='#000' fill-opacity='.10'/>\
-                     <path d='M{} {y}L{x} {}Q{} {} {} {}Z' fill='#fff' fill-opacity='.38'/>",
-                    x - 20.,
-                    y - 20.,
-                    x - 20.,
-                    y - 20.,
-                    x - 12.,
-                    y - 8.,
-                    x - 16.,
-                    y - 16.,
-                );
             }
         }
         svg += "</g></svg>";
@@ -432,6 +427,78 @@ fn push_text(svg: &mut String, text: &str, at: (f32, f32), size: f32, pen: Pen, 
         at.0,
         at.1,
         escape(text)
+    );
+}
+
+/// めくれた角。角を折り目で折り返した、紙の裏を描く。
+fn push_fold(svg: &mut String, (x, y): (f32, f32), fill: &str) {
+    let (wide, tall) = FOLD;
+    let (from, to) = ((x - wide, y), (x, y - tall));
+    // 折り目に直角な、紙の内側への向きと、折り目から角までの長さ。
+    let length = wide.hypot(tall);
+    let (nx, ny) = (-tall / length, -wide / length);
+    let reach = wide * tall / length;
+    // 角が、折り目の反対側に来る所。少し丸まっているので、ぴったりよりは手前。
+    let along = |far: f32| (x + nx * reach * far, y + ny * reach * far);
+    let tip = along(1.86);
+    let flap = |(dx, dy): (f32, f32)| {
+        let place = |(px, py): (f32, f32)| format!("{:.2} {:.2}", px + dx, py + dy);
+        // 辺を外へふくらませると、紙が丸まって見える。
+        let bulge = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
+            place(((ax + bx) / 2. - nx * 1.6, (ay + by) / 2. - ny * 1.6))
+        };
+        format!(
+            "M{}Q{} {}Q{} {}Z",
+            place(from),
+            bulge(from, tip),
+            place(tip),
+            bulge(tip, to),
+            place(to)
+        )
+    };
+    let gradient = |id: &str, start: (f32, f32), end: (f32, f32), stops: &str| {
+        format!(
+            "<linearGradient id='{id}' gradientUnits='userSpaceOnUse' x1='{:.2}' y1='{:.2}' \
+             x2='{:.2}' y2='{:.2}'>{stops}</linearGradient>",
+            start.0, start.1, end.0, end.1
+        )
+    };
+    let _ = write!(
+        svg,
+        "<defs>{}{}<filter id='soft' x='-50%' y='-50%' width='200%' height='200%'>\
+         <feGaussianBlur stdDeviation='2.2'/></filter>\
+         <clipPath id='kept'><path d='M0 0H{x}V{}L{} {y}H0Z'/></clipPath></defs>",
+        // 裏は、折り目で陰り、丸まった背で光り、先でまた少し陰る。
+        gradient(
+            "curl",
+            along(1.),
+            tip,
+            "<stop offset='0' stop-color='#000' stop-opacity='.2'/>\
+             <stop offset='.22' stop-color='#fff' stop-opacity='.12'/>\
+             <stop offset='.5' stop-color='#fff' stop-opacity='.6'/>\
+             <stop offset='1' stop-color='#fff' stop-opacity='.24'/>",
+        ),
+        gradient(
+            "gap",
+            along(1.),
+            (x, y),
+            "<stop offset='0' stop-color='#000' stop-opacity='.12'/>\
+             <stop offset='1' stop-color='#000' stop-opacity='0'/>",
+        ),
+        y - tall,
+        x - wide,
+    );
+    let _ = write!(
+        svg,
+        // 浮いた角の下にできる影、紙に落ちる影、紙の裏。
+        "<path d='M{} {y}L{x} {}L{x} {y}Z' fill='url(#gap)'/>\
+         <g clip-path='url(#kept)'><path d='{}' fill='#000' fill-opacity='.34' \
+         filter='url(#soft)'/></g>\
+         <path d='{shape}' fill='{fill}'/><path d='{shape}' fill='url(#curl)'/>",
+        x - wide,
+        y - tall,
+        flap((-1.5, 0.5)),
+        shape = flap((0., 0.)),
     );
 }
 

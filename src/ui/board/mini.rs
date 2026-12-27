@@ -132,7 +132,7 @@ impl Render for BoardMini {
         let theme = theme(cx);
         let radius = theme.radius.cover;
         let edge = frame_width(radius) + 8.;
-        let (ring, hover) = (theme.focus_ring(), theme.shadow(26.));
+        let (ring, hover) = (theme.focus_ring(), theme.board_shadow(26.));
         let label = h_flex()
             .absolute()
             .left(px(edge))
@@ -157,7 +157,7 @@ impl Render for BoardMini {
             .relative()
             .size_full()
             .rounded(px(radius))
-            .shadow(theme.shadow(12.))
+            .shadow(theme.board_shadow(12.))
             .hover(move |style| style.shadow(hover))
             .child(self.place.marker())
             .child(
