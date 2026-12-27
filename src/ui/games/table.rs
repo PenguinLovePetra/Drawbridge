@@ -190,7 +190,7 @@ impl GamesPage {
                 let row = self.render_row(game, &columns, running, cursor == Some(ix), cx);
                 let place = point(0., ix as f32 * ROW_HEIGHT);
                 let row = self.slide(div().child(row), game.id, place, cx);
-                Some(self.wave.apply(row, game.id, ix))
+                Some(self.wave.apply(row, game.id, ix, cx))
             })
             .collect()
     }

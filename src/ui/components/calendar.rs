@@ -123,6 +123,7 @@ fn face_radius(cx: &App) -> f32 {
 fn swelling(face: Stateful<Div>, date: NaiveDate, hovered: bool, cx: &App) -> impl IntoElement {
     const SWELL: f32 = 7.;
     let (radius, shade) = (face_radius(cx), theme(cx).shade());
+    let framed = theme(cx).scans().then_some(theme(cx).mark);
     let target = if hovered { 1. } else { 0. };
     face.flex()
         .items_center()
@@ -132,6 +133,16 @@ fn swelling(face: Stateful<Div>, date: NaiveDate, hovered: bool, cx: &App) -> im
             ("swell", date.num_days_from_ce() as usize),
             pop(cx).with_epsilon(0.01).to(target),
             move |this, swell| {
+                // 弾まないスタイルでは、大きさを変えずに枠で囲む。
+                if let Some(color) = framed {
+                    return this
+                        .size(px(FACE))
+                        .rounded(px(radius))
+                        .text_size(px(14.))
+                        .when(swell > 0.05, |this| {
+                            this.border_2().border_color(color.opacity(swell.min(1.)))
+                        });
+                }
                 let side = FACE + SWELL * swell;
                 this.size(px(side))
                     .rounded(px(radius * side / FACE))
@@ -175,39 +186,45 @@ impl Turn {
     }
 
     /// 前と新しい月の中身を、同じ場所に重ねてめくる。`draw` は、1か月分を描く。
-    fn turn(&self, id: &'static str, draw: impl Fn(NaiveDate) -> Div) -> Div {
+    /// 弾まないスタイルでは、少しだけ横へ滑らせて、すばやく差し替える。
+    fn turn(&self, id: &'static str, draw: impl Fn(NaiveDate) -> Div, cx: &App) -> Div {
         let page = |month| draw(month).absolute().top_0().w_full();
         let Some(from) = self.from else {
             return div().relative().child(page(self.month));
         };
-        let side = if self.month > from { 1. } else { -1. };
+        let scans = theme(cx).scans();
+        let reach = if scans { 0.12 } else { 1. };
+        let side = if self.month > from { reach } else { -reach };
+        let fade = if scans { 3. } else { 1. };
         let id = |layer: &str| SharedString::from(format!("{id}-{layer}-{}", self.count));
         div()
             .relative()
             .overflow_hidden()
             .child(
-                page(from).with_animation(id("out"), turning(), move |this, t| match t < 1. {
-                    true => this.left(relative(-side * t)).opacity(1. - t),
+                page(from).with_animation(id("out"), turning(cx), move |this, t| match t < 1. {
+                    true => this
+                        .left(relative(-side * t))
+                        .opacity((1. - t * fade).max(0.)),
                     // めくり終わったら、もう描かない。
                     false => div(),
                 }),
             )
             .child(
-                page(self.month).with_animation(id("in"), turning(), move |this, t| {
+                page(self.month).with_animation(id("in"), turning(cx), move |this, t| {
                     this.left(relative(side * (1. - t))).opacity(t)
                 }),
             )
     }
 
-    pub fn title(&self) -> Div {
-        self.turn("title", |month| {
+    pub fn title(&self, cx: &App) -> Div {
+        let title = |month: NaiveDate| {
             // 月の桁が変わっても、年と「月」は動かない。
             h_flex()
                 .justify_center()
                 .child(month.format("%Y年").to_string())
                 .child(steady(month.format("%-m月").to_string(), "12月").text_right())
-        })
-        .h(px(20.))
+        };
+        self.turn("title", title, cx).h(px(20.))
     }
 
     /// 曜日と、いつも6週分の日付。月によって高さが変わらない。
@@ -267,7 +284,7 @@ impl Turn {
                 div()
                     .relative()
                     .children(under)
-                    .child(self.turn("days", weeks).h(px(CELL * 6.)))
+                    .child(self.turn("days", weeks, cx).h(px(CELL * 6.)))
                     .children(over),
             )
     }
@@ -352,7 +369,7 @@ impl Render for Calendar {
                 h_flex()
                     .pb_2()
                     .child(step("previous-month", Icon::ChevronLeft, "前の月", false))
-                    .child(div().flex_1().body_strong().child(self.turn.title()))
+                    .child(div().flex_1().body_strong().child(self.turn.title(cx)))
                     .child(step("next-month", Icon::ChevronRight, "次の月", true)),
             )
             .child(self.turn.days(days, day, cx))

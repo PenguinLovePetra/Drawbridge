@@ -11,9 +11,10 @@ use gpui::{
 };
 
 use super::menu::{Menu, MenuItem};
-use super::motion::entrance;
+use super::motion::{Sweep, entrance, sweep};
+use super::survey::corner_marks;
 use super::toast::{Toast, Toasts};
-use super::{Button, ButtonKind, Scroll, h_flex, scroll_area, surface, v_flex};
+use super::{Button, ButtonKind, Scroll, h_flex, heading_mark, scroll_area, surface, v_flex};
 use crate::ui::TITLE_BAR_HEIGHT;
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::{TextRamp as _, theme};
@@ -263,6 +264,13 @@ impl Render for Layers {
                                 // 中を押したときは、外側の「閉じる」を動かさない。
                                 .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                                 .child(flyout.view.clone())
+                                .children(sweep(
+                                    ("flyout-sweep", flyout.view.entity_id()),
+                                    Sweep::Down,
+                                    theme.flyout,
+                                    theme.radius.flyout,
+                                    cx,
+                                ))
                                 .with_animation(
                                     ElementId::from(("flyout-in", flyout.view.entity_id())),
                                     entrance(200),
@@ -380,6 +388,7 @@ impl<F: Form> Render for Dialog<F> {
                 .child(error)
         });
         surface(theme.card, theme.radius.dialog, 64., cx)
+            .children(corner_marks(cx))
             .flex()
             .flex_col()
             .id("dialog")
@@ -394,12 +403,13 @@ impl<F: Form> Render for Dialog<F> {
             .max_h(max_height)
             .overflow_hidden()
             .child(
-                div()
+                h_flex()
                     .subtitle()
                     .px_6()
                     .pt_6()
                     .pb_3()
                     .flex_shrink_0()
+                    .children(heading_mark(cx))
                     .child(form.title()),
             )
             .child(
@@ -446,6 +456,13 @@ impl<F: Form> Render for Dialog<F> {
                         ),
                     ),
             )
+            .children(sweep(
+                "dialog-sweep",
+                Sweep::Right,
+                theme.card,
+                theme.radius.dialog,
+                cx,
+            ))
     }
 }
 

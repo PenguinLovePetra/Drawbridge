@@ -65,7 +65,10 @@ impl RenderOnce for Select {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let anchor = Anchor::default();
         let (label, mark) = self.options.get(self.selected).cloned().unwrap_or_default();
-        let chevron = icon(Icon::ChevronDown, 12.).text_color(theme(cx).text_secondary);
+        let chevron = match theme(cx).has_badges() {
+            true => icon(Icon::CaretDown, 16.).text_color(theme(cx).text),
+            false => icon(Icon::ChevronDown, 12.).text_color(theme(cx).text_secondary),
+        };
         div()
             .relative()
             .flex_shrink_0()

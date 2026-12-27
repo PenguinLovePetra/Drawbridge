@@ -5,10 +5,10 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, App, Bounds, Div, ElementId, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
-    Size, SpringAnimation, SpringConfig, SpringState, Styled, Window, canvas, div, fill, point,
-    prelude::FluentBuilder as _, px, size, transparent_black,
+    Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    SharedString, Size, SpringAnimation, SpringConfig, SpringState, Styled, Window, canvas, div,
+    fill, point, prelude::FluentBuilder as _, px, size, transparent_black,
 };
 
 use super::{Anchor, h_flex};
@@ -21,14 +21,23 @@ const POP: SpringConfig = SpringConfig::new(520., 20., 1.);
 /// 数字の回転。およそ0.6秒で止まる。
 const ROLL: SpringConfig = SpringConfig::new(110., 19., 1.);
 
+/// カバーやボードが、画面の間を飛ぶ時間（ミリ秒）。
+pub const FLIGHT: u64 = 480;
+
 /// スタイルに合わせて、速さと弾み方を変える。
 fn tuned(spring: SpringConfig, cx: &App) -> SpringConfig {
-    let motion = theme(cx).style.motion;
-    SpringConfig::new(
-        spring.stiffness * motion.speed * motion.speed,
-        spring.damping * motion.speed / motion.bounce,
-        spring.mass,
-    )
+    let theme = theme(cx);
+    let motion = theme.style.motion;
+    let stiffness = spring.stiffness * motion.speed * motion.speed;
+    let damping = spring.damping * motion.speed / motion.bounce;
+    // これより強く抑えれば、行き過ぎることがない。
+    let still = 2. * (stiffness * spring.mass).sqrt();
+    let damping = if theme.scans() {
+        damping.max(still)
+    } else {
+        damping
+    };
+    SpringConfig::new(stiffness, damping, spring.mass)
 }
 
 pub fn glide(cx: &App) -> SpringAnimation {
@@ -57,25 +66,88 @@ pub fn entrance(milliseconds: u64) -> Animation {
 }
 
 /// 紙をめくるように、中身が丸ごと入れ替わる動き。
-pub fn turning() -> Animation {
-    Animation::new(Duration::from_millis(460)).with_easing(|t| 1. - (1. - t).powi(3))
+pub fn turning(cx: &App) -> Animation {
+    let length = if theme(cx).scans() { 240 } else { 460 };
+    Animation::new(Duration::from_millis(length)).with_easing(|t| 1. - (1. - t).powi(3))
 }
 
 /// 下から浮き上がって現れる。`delay` をずらして並べると、波のように順に現れる。
+/// 走査するスタイルでは、左から滑り込む。
 pub fn rise<E: Styled + IntoElement + 'static>(
     element: E,
     id: impl Into<ElementId>,
     delay: u64,
+    cx: &App,
 ) -> AnimationElement<E> {
-    const RISE: u64 = 360;
-    let total = (delay + RISE) as f32;
-    let progress = move |t: f32| ((t * total - delay as f32) / RISE as f32).clamp(0., 1.);
-    let animation = Animation::new(Duration::from_millis(delay + RISE))
+    let scans = theme(cx).scans();
+    let length: u64 = if scans { 240 } else { 360 };
+    let total = (delay + length) as f32;
+    let progress = move |t: f32| ((t * total - delay as f32) / length as f32).clamp(0., 1.);
+    let animation = Animation::new(Duration::from_millis(delay + length))
         .with_easing(move |t| ease_out(progress(t)));
-    element.with_animation(id, animation, |this, t| {
+    element.with_animation(id, animation, move |this, t| {
         // 透けている間は、面の後ろの影が見えてくすむので、先に濃くする。
-        this.opacity((t * 2.).min(1.)).top(px(16. * (1. - t)))
+        let this = this.opacity((t * 2.).min(1.));
+        match scans {
+            true => this.left(px(-22. * (1. - t))),
+            false => this.top(px(16. * (1. - t))),
+        }
     })
+}
+
+/// `sweep` が進む向き。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sweep {
+    Right,
+    Down,
+}
+
+/// 走査するスタイルで、面を覆う幕が、明るい線を先頭にして引いていく。面の最後の子として置く。
+/// `color` は、覆う面と同じ色にする。
+pub fn sweep(
+    id: impl Into<ElementId>,
+    way: Sweep,
+    color: Hsla,
+    radius: f32,
+    cx: &App,
+) -> Option<AnyElement> {
+    const EDGE: f32 = 3.;
+    let theme = theme(cx);
+    if !theme.scans() || cx.reduce_motion() {
+        return None;
+    }
+    let accent = theme.accent;
+    let length = if way == Sweep::Right { 320 } else { 220 };
+    let paint = move |area: Bounds<Pixels>, t: f32, window: &mut Window| {
+        let (size, near) = (area.size, |length: Pixels| length * t);
+        let (from, edge) = match way {
+            Sweep::Right => (
+                point(near(size.width), px(0.)),
+                gpui::size(px(EDGE), size.height),
+            ),
+            Sweep::Down => (
+                point(px(0.), near(size.height)),
+                gpui::size(size.width, px(EDGE)),
+            ),
+        };
+        let from = area.origin + from;
+        let rest = Bounds::from_corners(from, area.bottom_right());
+        window.paint_quad(fill(rest, color).corner_radii(px(radius)));
+        window.paint_quad(fill(Bounds::new(from, edge), accent.opacity(1. - t * t)));
+    };
+    let animation = Animation::new(Duration::from_millis(length)).with_easing(ease_out);
+    let veil = div().absolute().inset_0().overflow_hidden();
+    let veil = veil.with_animation(id, animation, move |this, t| match t < 1. {
+        true => this.child(
+            canvas(
+                |_, _, _| {},
+                move |area, _, window, _| paint(area, t, window),
+            )
+            .size_full(),
+        ),
+        false => this,
+    });
+    Some(veil.into_any_element())
 }
 
 /// 選ばれているものの下へ滑っていく面。並んだ項目より先に、同じ親へ置く。
@@ -86,6 +158,7 @@ pub struct Glider {
     color: Hsla,
     shape: Shape,
     radius: Option<f32>,
+    barred: bool,
 }
 
 /// 親の場所から、行き先の場所を求める。
@@ -119,6 +192,7 @@ impl Glider {
             color,
             shape: Shape::Fill,
             radius: None,
+            barred: false,
         }
     }
 
@@ -132,6 +206,12 @@ impl Glider {
             target: Some(Box::new(target)),
             ..Glider::new(id, None, color)
         }
+    }
+
+    /// 走査するスタイルでは、左の端に選択の色の帯を付ける。メニューの行で使う。
+    pub fn barred(mut self) -> Glider {
+        self.barred = true;
+        self
     }
 
     pub fn rounded(mut self, radius: f32) -> Glider {
@@ -200,6 +280,7 @@ impl RenderOnce for Glider {
         };
         let spring = tuned(GLIDE, cx);
         let color = self.color;
+        let bar = (self.barred && theme.scans()).then_some(theme.accent);
         canvas(
             |_, _, _| {},
             move |area, _, window, cx| {
@@ -256,6 +337,10 @@ impl RenderOnce for Glider {
                     face.background = transparent_black().into();
                 }
                 window.paint_quad(face);
+                if let Some(color) = bar {
+                    let bar = Bounds::new(bounds.origin, size(px(4.), bounds.size.height));
+                    window.paint_quad(fill(bar, color));
+                }
                 if moving {
                     window.request_animation_frame();
                 }
@@ -305,6 +390,8 @@ fn rolling(
 ) -> impl IntoElement + use<> {
     let text = with_separators(value);
     let places = text.len();
+    let scans = theme(cx).scans();
+    let name = id.clone();
     h_flex()
         .id(SharedString::from(id))
         .font(theme(cx).display.clone())
@@ -317,6 +404,11 @@ fn rolling(
             };
             // 桁が増えても同じ位の数字が回り続けるように、右から数える。
             let place = places - ix;
+            if scans {
+                return decoded(format!("{name}-{place}-{digit}"), digit, place)
+                    .h(px(line))
+                    .into_any_element();
+            }
             let strip = div()
                 .absolute()
                 .left_0()
@@ -341,6 +433,26 @@ fn rolling(
                 .child(strip)
                 .into_any_element()
         }))
+}
+
+/// 桁を次々に切り替えてから、`digit` で止まる数字。上の桁ほど先に決まる。
+fn decoded(id: String, digit: u32, place: usize) -> Div {
+    let steps = 5 + place.min(5) as u32;
+    let length = Duration::from_millis(u64::from(steps) * 45);
+    div()
+        .relative()
+        // 幅を決めるためだけの文字。
+        .child(div().opacity(0.).child("0"))
+        .child(div().absolute().inset_0().text_center().with_animation(
+            SharedString::from(id),
+            Animation::new(length),
+            {
+                move |this, t| {
+                    let left = ((1. - t) * steps as f32).ceil() as u32;
+                    this.child(((digit + left * 3) % 10).to_string())
+                }
+            },
+        ))
 }
 
 fn with_separators(value: i64) -> String {

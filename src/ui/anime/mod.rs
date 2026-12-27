@@ -20,6 +20,7 @@ use gpui::{
 
 use super::PAGE_MARGIN;
 use super::activity::{ActivityView, Shelf};
+use super::board::Stage;
 use super::components::layers::{confirm, open_menu};
 use super::components::motion::entrance;
 use super::components::{
@@ -38,6 +39,8 @@ pub struct AnimePage {
     /// 絞り込んでいるステータス。
     status: Option<WatchStatus>,
     detail: Option<Entity<AnimeDetail>>,
+    /// 詳細の上に広げたボード。
+    stage: Entity<Stage>,
     activity: Option<Entity<ActivityView>>,
     list: UniformListScrollHandle,
     scroll: Scroll,
@@ -47,23 +50,29 @@ pub struct AnimePage {
     peek: Peek,
     /// 横に詳しく出しているアニメと、その最後のメモ。
     peeked: Option<(i64, Option<SharedString>)>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl AnimePage {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> AnimePage {
-        let subscription = cx.observe(&library, |this, library, cx| {
-            this.detail.take_if(|detail| {
+        let stage = cx.new(|_| Stage::new(library.clone()));
+        let changed = cx.observe(&library, |this, library, cx| {
+            let gone = this.detail.take_if(|detail| {
                 let id = detail.read(cx).id();
                 library.read(cx).find_anime(id).is_none()
             });
+            if gone.is_some() {
+                this.stage.update(cx, Stage::clear);
+            }
             cx.notify();
         });
+        let subscriptions = vec![changed, cx.observe(&stage, |_, _, cx| cx.notify())];
         let list = UniformListScrollHandle::new();
         AnimePage {
             library,
             status: None,
             detail: None,
+            stage,
             activity: None,
             scroll: Scroll::of(&list),
             list,
@@ -71,20 +80,24 @@ impl AnimePage {
             pointer: point(0.5, 0.5),
             peek: Peek::default(),
             peeked: None,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
     pub fn open_detail(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.hovered = None;
         self.peek.close();
-        let (library, page) = (self.library.clone(), cx.weak_entity());
-        self.detail = Some(cx.new(|cx| AnimeDetail::new(library, page, id, window, cx)));
+        self.stage.update(cx, Stage::clear);
+        let (library, page, stage) = (self.library.clone(), cx.weak_entity(), &self.stage);
+        self.detail = Some(cx.new(|cx| AnimeDetail::new(library, page, stage, id, window, cx)));
         cx.notify();
     }
 
     /// 1つ前の画面へ戻る。
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.stage.update(cx, Stage::step_back) {
+            return;
+        }
         if self.detail.take().is_none() {
             self.activity = None;
         }
@@ -94,6 +107,7 @@ impl AnimePage {
     /// 一覧まで戻る。
     pub fn show_list(&mut self, cx: &mut Context<Self>) {
         (self.detail, self.activity) = (None, None);
+        self.stage.update(cx, Stage::clear);
         cx.notify();
     }
 
@@ -414,7 +428,10 @@ impl Render for AnimePage {
             cx.listener(|this, _, _, cx| this.go_back(cx)),
         );
         if let Some(detail) = &self.detail {
-            return base.child(detail.clone());
+            let stage = self.stage.read(cx);
+            return base
+                .children((!stage.covers(cx)).then(|| detail.clone()))
+                .children(stage.board());
         }
         if let Some(activity) = &self.activity {
             return base.child(activity.clone());

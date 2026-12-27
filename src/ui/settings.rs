@@ -61,9 +61,9 @@ fn colors(style: &'static Style) -> Vec<(&'static str, &'static str, Mark)> {
         };
         (palette.key.as_str(), palette.name.as_str(), mark)
     });
-    std::iter::once((SYSTEM, "Windowsに合わせる", mark))
-        .chain(palettes)
-        .collect()
+    let system = (SYSTEM, "Windowsに合わせる", mark);
+    let system = style.follows_system().then_some(system);
+    system.into_iter().chain(palettes).collect()
 }
 
 fn motion_icon(motion: Motion) -> Icon {
@@ -165,7 +165,13 @@ impl SettingsPage {
             .card(cx)
             .py_2()
             .child(row(Icon::PaintBrush, "スタイル", style))
-            .child(row(Icon::Color, "カラー", color))
+            // 1つしかなければ、選ぶことがない。
+            .children(
+                current
+                    .style
+                    .follows_system()
+                    .then(|| row(Icon::Color, "カラー", color)),
+            )
             .child(row(Icon::Sparkle, "アニメーション", motion))
     }
 

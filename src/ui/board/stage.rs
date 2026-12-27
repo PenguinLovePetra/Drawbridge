@@ -1,0 +1,101 @@
+//! ページごとに1枚だけ開くボードの、開け閉め。
+//!
+//! ゲームでもアニメでも同じに動くように、ページはこれを1つ持ち、開いているボードを上に重ねる。
+
+use std::time::Duration;
+
+use gpui::{AppContext as _, Context, Entity, Window};
+
+use super::BoardView;
+use crate::app::Library;
+use crate::domain::Subject;
+use crate::ui::components::Anchor;
+use crate::ui::components::motion::FLIGHT;
+
+pub struct Stage {
+    library: Entity<Library>,
+    board: Option<Entity<BoardView>>,
+}
+
+impl Stage {
+    pub fn new(library: Entity<Library>) -> Stage {
+        Stage {
+            library,
+            board: None,
+        }
+    }
+
+    pub fn board(&self) -> Option<Entity<BoardView>> {
+        self.board.clone()
+    }
+
+    /// 広がりきったボードが、後ろのページを隠しているか。
+    pub fn covers(&self, cx: &gpui::App) -> bool {
+        let board = self.board.as_ref();
+        board.is_some_and(|board| board.read(cx).is_settled())
+    }
+
+    /// `home` は、詳細にある小さな見本の場所。そこから広がり、閉じるとそこへ戻る。
+    pub fn open(
+        &mut self,
+        subject: Subject,
+        home: Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (library, stage) = (self.library.clone(), cx.weak_entity());
+        let board = cx.new(|cx| BoardView::new(library, stage, subject, home, window, cx));
+        self.board = Some(board.clone());
+        after_flight(cx, move |_, cx| {
+            board.update(cx, |board, cx| board.settle(cx));
+        });
+        cx.notify();
+    }
+
+    /// 見本まで縮んでから閉じる。
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        let Some(board) = self.board.clone() else {
+            return;
+        };
+        if cx.reduce_motion() {
+            self.board = None;
+        } else if board.read(cx).is_settled() {
+            board.update(cx, |board, cx| board.leave(cx));
+            after_flight(cx, move |this, _| {
+                this.board.take_if(|open| *open == board);
+            });
+        }
+        cx.notify();
+    }
+
+    /// 動きを見せずに、すぐ片付ける。
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.board = None;
+        cx.notify();
+    }
+
+    /// 1つ戻る。ボードが開いていなければ `false`。
+    pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(board) = &self.board else {
+            return false;
+        };
+        if !board.update(cx, |board, cx| board.step_back(cx)) {
+            self.close(cx);
+        }
+        true
+    }
+}
+
+/// ボードが飛び終わってから行う。
+fn after_flight(cx: &Context<Stage>, run: impl FnOnce(&mut Stage, &mut Context<Stage>) + 'static) {
+    cx.spawn(async move |this, cx| {
+        let flight = Duration::from_millis(FLIGHT);
+        cx.background_executor().timer(flight).await;
+        this.update(cx, |this, cx| {
+            run(this, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
+}

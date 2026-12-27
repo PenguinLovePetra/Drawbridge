@@ -1,33 +1,39 @@
-# 計器盤のような、近未来風のスタイル。項目の説明は soft.toml にある。
+# 近未来の業務端末のようなスタイル。項目の説明は soft.toml にある。
+#
+# 明るいグレーの札を、暗い枠に並べる。黄色は「いま選んでいる所」と「次に押す所」にだけ使う。
 
 key = "signal"
 name = "近未来"
+
+icons = "filled"
+buttons = "badge"
+board = "panel"
 
 [font]
 body = ["Noto Sans JP", "Yu Gothic UI"]
 display = ["Bahnschrift", "Noto Sans JP", "Yu Gothic UI"]
 
 [radius]
-small = 0
-control = 2
-card = 2
-flyout = 2
-dialog = 2
-cover = 2
-pill = 0
+small = 2
+control = 4
+button = 999
+card = 5
+flyout = 6
+dialog = 6
+cover = 4
+pill = 999
 
 [surface]
-shadow = 0.7
-corners = "brackets"
-backdrop = "grid"
-heading_mark = true
+shadow = 0.55
+trim = "survey"
 
 [indicator]
-width = 3
+width = 4
 length = 1.0
 rounded = false
 
 [motion]
+kind = "scan"
 speed = 1.35
 bounce = 0.7
 
@@ -35,31 +41,26 @@ bounce = 0.7
 key = "yellow"
 name = "イエロー"
 dark = false
-page = "#d6d9da"
-card = "#f4f5f5"
-text = "#101214"
-text_secondary = "#474d52"
-accent = "#ffd60a"
-accent_hover = "#f2c500"
-accent_text = "#584600"
-accent_ink = "#101214"
-accent_soft = "#ffd60a99"
-mark = "#101214"            # 黄色い線は明るい地で見えないので、黒で示す
-stroke = "#b4b9bc"
-flyout = "#fafafa"
+page = "#cdd0d1"
+card = "#eceeee"
+text = "#141618"
+text_secondary = "#474c50"
+accent = "#ffee00"
+accent_hover = "#f7dc00"
+accent_text = "#141618"     # 黄色い文字は明るい地で読めないので、黒にする
+accent_ink = "#141618"
+accent_soft = "#ffee00"
+mark = "#141618"
+stroke = "#aeb3b6"
+flyout = "#f5f6f6"
+tooltip = "#26292b"
+success = "#045a36"
 critical = "#a81c27"
-ink = "#101214"
-
-[[palette]]
-key = "dark"
-name = "ダーク"
-dark = true
-page = "#0d0f10"
-card = "#191c1e"
-text = "#f1f3f3"
-text_secondary = "#a3abaf"
-accent = "#ffd60a"
-accent_hover = "#ffe14d"
-accent_text = "#ffd60a"
-accent_ink = "#101214"
-stroke = "#ffffff24"
+ink = "#141618"
+button = "#ffffff"
+thumb = "#1b1e20"
+thumb_text = "#ffee00"
+rail = "#212426"
+rail_text = "#f3f4f4"
+rail_text_secondary = "#b1b7ba"
+board = "#bfc3c5"

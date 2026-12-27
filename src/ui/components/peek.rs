@@ -7,7 +7,7 @@ use gpui::{
     Svg, Task, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
-use super::motion::entrance;
+use super::motion::{Sweep, entrance, sweep};
 use super::{Anchor, TestId as _, h_flex, stars, surface, v_flex};
 use crate::domain::Stars;
 use crate::ui::icon::{Icon, icon};
@@ -129,6 +129,13 @@ impl Peek {
             .w(px(WIDTH))
             .p_4()
             .child(summary.render(cx))
+            .children(sweep(
+                ("peek-sweep", self.count),
+                Sweep::Down,
+                theme.flyout,
+                theme.radius.flyout,
+                cx,
+            ))
             .with_animation(("peek", self.count), entrance(260), move |this, t| {
                 // カードの側から、すっと出てくる。
                 this.opacity(t).left(px(side * 14. * (1. - t)))

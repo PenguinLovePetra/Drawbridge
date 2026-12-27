@@ -24,7 +24,7 @@ pub use game::{
 pub use input::{GameInput, SessionInput};
 pub use record::{MIN_SESSION, Memo, Session, Subject};
 pub use riot::{RiotId, RiotMatch, RiotTitle};
-pub use screenshot::{Screenshot, was_playing};
+pub use screenshot::{Screenshot, Span, is_during, play_times, viewing_times};
 pub use settings::{ListView, Motion, Settings};
 pub use steam::{Play, SteamChoice, SteamChoices, SteamGame, choices};
 pub use time::{

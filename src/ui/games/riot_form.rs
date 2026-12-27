@@ -8,12 +8,12 @@ use gpui::{
     Styled as _, Window, div, px,
 };
 
-use super::forms::{field, focus_wrong_field};
+use super::forms::focus_wrong_field;
 use crate::app::{Library, RiotField};
 use crate::domain::RiotTitle;
 use crate::ui::components::layers::open_dialog;
 use crate::ui::components::{
-    Button, Form, TestId as _, TextInput, check_row, h_flex, tooltip, v_flex,
+    Button, Form, TestId as _, TextInput, check_row, field, h_flex, tooltip, v_flex,
 };
 use crate::ui::icon::Icon;
 

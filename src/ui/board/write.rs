@@ -8,10 +8,9 @@ use gpui::{
 
 use super::sheet::paper_color;
 use crate::app::Library;
-use crate::domain::{Paper, Pinned, Scrap, Spot, link_in};
+use crate::domain::{Paper, Pinned, Scrap, Spot, Subject, link_in};
 use crate::ui::components::layers::open_dialog;
-use crate::ui::components::{Form, TestId as _, TextInput, h_flex, tooltip, v_flex};
-use crate::ui::games::forms::field;
+use crate::ui::components::{Form, TestId as _, TextInput, field, h_flex, tooltip, v_flex};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::theme::theme;
 
@@ -23,7 +22,7 @@ pub enum Writing {
 
 struct WriteForm {
     library: Entity<Library>,
-    game_id: i64,
+    subject: Subject,
     writing: Writing,
     input: Entity<TextInput>,
     paper: Paper,
@@ -32,7 +31,7 @@ struct WriteForm {
 
 pub fn open_writing(
     library: Entity<Library>,
-    game_id: i64,
+    subject: Subject,
     writing: Writing,
     window: &mut Window,
     cx: &mut App,
@@ -48,7 +47,7 @@ pub fn open_writing(
     let form = cx.new(|cx| {
         let mut form = WriteForm {
             library,
-            game_id,
+            subject,
             input: cx.new(|cx| TextInput::new("board-text", "中身", window, cx)),
             writing,
             paper,
@@ -79,7 +78,13 @@ impl WriteForm {
     /// 入力欄のアイコン、名前、見本。
     fn field(&self) -> (Icon, &'static str, &'static str) {
         match &self.writing {
-            Writing::Note(_) => (Icon::Note, "メモ", "攻略の手順や、気づいたことなど"),
+            Writing::Note(_) => {
+                let hint = match self.subject {
+                    Subject::Game(_) => "攻略の手順や、気づいたことなど",
+                    Subject::Anime(_) => "登場人物や、気になった場面など",
+                };
+                (Icon::Note, "メモ", hint)
+            }
             Writing::Link(_) => (Icon::Link, "URL", "https://"),
             Writing::Rewrite(item) => match &item.scrap {
                 Scrap::Photo { .. } => (Icon::Edit, "写真の下に書く文字", ""),
@@ -159,17 +164,17 @@ impl Form for WriteForm {
 
     fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.input.read(cx).text().to_owned();
-        let (game_id, paper) = (self.game_id, self.paper);
+        let (subject, paper) = (self.subject, self.paper);
         if self.is_note() && text.trim().is_empty() {
             self.error = Some("メモを入力してください");
             return false;
         }
         self.library.update(cx, |library, cx| match &self.writing {
-            Writing::Note(spot) => library.pin_note(game_id, *spot, &text, paper, cx),
+            Writing::Note(spot) => library.pin_note(subject, *spot, &text, paper, cx),
             Writing::Rewrite(item) => library.rewrite(item, &text, paper, cx),
             Writing::Link(spot) => match link_in(&text) {
                 Some(url) => {
-                    library.pin_link(game_id, *spot, url, cx);
+                    library.pin_link(subject, *spot, url, cx);
                     true
                 }
                 None => {

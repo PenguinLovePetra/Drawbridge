@@ -368,7 +368,7 @@ impl History {
             .child(
                 h_flex()
                     .child(back)
-                    .child(div().flex_1().body_strong().child(self.turn.title()))
+                    .child(div().flex_1().body_strong().child(self.turn.title(cx)))
                     .child(next),
             )
             .child(days)

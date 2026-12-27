@@ -3,7 +3,7 @@
 
 mod definition;
 
-pub use definition::{Backdrop, Corners, Palette, Radius, SYSTEM, Style, styles};
+pub use definition::{BoardLook, Palette, Radius, SYSTEM, Style, styles};
 
 use gpui::{
     App, BoxShadow, Font, FontFallbacks, FontWeight, Global, Hsla, Rgba, Styled, Window,
@@ -12,6 +12,8 @@ use gpui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 
+use self::definition::{Buttons, Icons, MotionKind, Trim};
+use super::icon;
 use crate::domain::Settings;
 
 /// ウィンドウ操作ボタンの記号用。Windows 10には後者だけがある。
@@ -43,13 +45,17 @@ pub struct Theme {
     pub text_secondary: Hsla,
     pub text_disabled: Hsla,
 
-    /// カードの上に置く、ボタンや入力欄の面。
+    /// ボタンと入力欄の面。
+    pub button: Hsla,
+    pub button_hover: Hsla,
+    pub button_pressed: Hsla,
+    /// カードやページの上で、マウスに返事をする面。
     pub control: Hsla,
     pub control_hover: Hsla,
-    pub control_pressed: Hsla,
     /// 選択肢の溝と、その中を滑るつまみ。
     pub track: Hsla,
     pub thumb: Hsla,
+    pub thumb_text: Hsla,
     /// スライダーの溝や、チェックのない四角の枠。
     pub groove: Hsla,
     pub divider: Hsla,
@@ -68,6 +74,14 @@ pub struct Theme {
     pub critical: Hsla,
     pub critical_fill: Hsla,
     pub star: Hsla,
+
+    /// サイドバーと、その上の文字。
+    pub rail: Hsla,
+    pub rail_text: Hsla,
+    pub rail_text_secondary: Hsla,
+    /// ボードの地と、そこに並ぶ点や線。
+    pub board: Hsla,
+    pub board_ink: Hsla,
 }
 
 impl Global for Theme {}
@@ -92,6 +106,20 @@ impl Theme {
         // 面の色は、1つの色を薄く重ねて作る。HDRで明るい側がつぶれても差が残る濃さにしている。
         let ink = given(palette.ink, pick(0x1f2a44ff, 0xffffffff));
         let tint = |light: f32, night: f32| ink.opacity(if dark { night } else { light });
+        let (page, card) = (Hsla::from(palette.page), Hsla::from(palette.card));
+        let (text, text_secondary) = (palette.text.into(), palette.text_secondary.into());
+        let control = [tint(0.1, 0.09), tint(0.17, 0.16), tint(0.23, 0.22)];
+        let button = match palette.button {
+            Some(button) => {
+                let button = Hsla::from(button);
+                [
+                    button,
+                    button.blend(tint(0.1, 0.1)),
+                    button.blend(tint(0.18, 0.18)),
+                ]
+            }
+            None => control,
+        };
         Theme {
             color: color_key,
             dark,
@@ -99,22 +127,25 @@ impl Theme {
             radius: style.radius,
             font: pick_font(&style.font.body, installed),
             display: pick_font(&style.font.display, installed),
-            page: palette.page.into(),
+            page,
             pattern: tint(0.055, 0.05),
-            card: palette.card.into(),
+            card,
             // 明るいテーマでは影だけで輪郭が分かる。
             stroke: given(palette.stroke, pick(0x00000000, 0xffffff14)),
             flyout: given(palette.flyout, pick(0xffffffff, 0x272c35ff)),
             smoke: pick(0x14181f5c, 0x000000a6),
             tooltip: given(palette.tooltip, pick(0x15181dff, 0x3a404dff)),
-            text: palette.text.into(),
-            text_secondary: palette.text_secondary.into(),
+            text,
+            text_secondary,
             text_disabled: pick(0x9aa0abff, 0x646c79ff),
-            control: tint(0.1, 0.09),
-            control_hover: tint(0.17, 0.16),
-            control_pressed: tint(0.23, 0.22),
+            button: button[0],
+            button_hover: button[1],
+            button_pressed: button[2],
+            control: control[0],
+            control_hover: control[1],
             track: tint(0.1, 0.07),
-            thumb: pick(0xffffffff, 0x3b424fff),
+            thumb: given(palette.thumb, pick(0xffffffff, 0x3b424fff)),
+            thumb_text: given(palette.thumb_text, text),
             groove: tint(0.2, 0.19),
             divider: tint(0.1, 0.08),
             accent,
@@ -131,6 +162,38 @@ impl Theme {
             critical: given(palette.critical, pick(0xb8222dff, 0xff8088ff)),
             critical_fill: color(0xd4353cff),
             star: given(palette.star, pick(0xf59a0bff, 0xffb937ff)),
+            rail: given(palette.rail, card),
+            rail_text: given(palette.rail_text, text),
+            rail_text_secondary: given(palette.rail_text_secondary, text_secondary),
+            // 地より少し明るくして、上に置いた紙の影が見えるようにする。
+            board: given(palette.board, page.blend(card.opacity(0.5))),
+            board_ink: tint(0.27, 0.22),
+        }
+    }
+
+    /// 方眼や等高線で飾るスタイルか。
+    pub fn is_survey(&self) -> bool {
+        self.style.surface.trim == Trim::Survey
+    }
+
+    /// 弾まずに、走査するように動くスタイルか。
+    pub fn scans(&self) -> bool {
+        self.style.motion.kind == MotionKind::Scan
+    }
+
+    pub fn has_solid_icons(&self) -> bool {
+        self.style.icons == Icons::Filled
+    }
+
+    pub fn has_badges(&self) -> bool {
+        self.style.buttons == Buttons::Badge
+    }
+
+    /// ページに直接置くボタンの面。ボタンの色が透けているスタイルでは、カードと同じにする。
+    pub fn button_if_solid(&self) -> Hsla {
+        match self.button.a < 1. {
+            true => self.card,
+            false => self.button,
         }
     }
 
@@ -148,6 +211,14 @@ impl Theme {
     /// 操作の対象を示す枠。内向きの影なので、配置はずれない。
     pub fn focus_ring(&self) -> Vec<BoxShadow> {
         ring(self.accent_text)
+    }
+
+    /// サイドバーの上での `focus_ring`。
+    pub fn rail_ring(&self) -> Vec<BoxShadow> {
+        ring(match self.rail == self.card {
+            true => self.accent_text,
+            false => self.rail_text,
+        })
     }
 }
 
@@ -207,7 +278,9 @@ pub fn set_theme(settings: &Settings, cx: &mut App) {
     let style = definition::style(&settings.style);
     let (color, palette) = style.palette(settings.color_of(&style.key), dark);
     let installed = cx.text_system().all_font_names();
-    cx.set_global(Theme::new(style, color, palette, &installed));
+    let theme = Theme::new(style, color, palette, &installed);
+    icon::use_filled(theme.has_solid_icons());
+    cx.set_global(theme);
     cx.refresh_windows();
 }
 
@@ -314,6 +387,20 @@ mod tests {
                 check(&format!("{place}の{kind}"), front, back, 4.5);
             }
         }
+        check("サイドバーの文字", theme.rail_text, theme.rail, 4.5);
+        check(
+            "サイドバーの補足",
+            theme.rail_text_secondary,
+            theme.rail,
+            4.5,
+        );
+        check(
+            "ボタンの文字",
+            theme.text,
+            theme.card.blend(theme.button),
+            4.5,
+        );
+        check("つまみの文字", theme.thumb_text, theme.thumb, 4.5);
         check("選択の線", theme.mark, theme.card, 3.);
         check("削除ボタン", white(), theme.critical_fill, 4.5);
         check("ヒント", white(), theme.tooltip, 4.5);

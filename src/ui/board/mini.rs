@@ -3,26 +3,25 @@
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, Role, Size, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, black, canvas, div, px, white,
+    Window, black, canvas, div, px, white,
 };
 
+use super::Stage;
 use super::camera::View;
-use super::cork::{inside_frame, paint_cork};
+use super::ground::{frame_width, inside_frame, paint_frame, paint_ground};
 use super::sheet::Sheets;
-use super::wall::{Piece, Wall, paint_frame, paint_sheet};
+use super::wall::{Piece, Wall, paint_sheet};
 use super::yarn::{Curve, paint_pin};
 use crate::app::Library;
+use crate::domain::{Board, Subject};
 use crate::ui::components::{Anchor, TestId as _, h_flex};
-use crate::ui::games::GamesPage;
 use crate::ui::icon::{Icon, icon};
-use crate::ui::theme::{TextRamp as _, theme};
-
-const FRAME: f32 = 7.;
+use crate::ui::theme::{BoardLook, TextRamp as _, theme};
 
 pub struct BoardMini {
     library: Entity<Library>,
-    page: WeakEntity<GamesPage>,
-    game_id: i64,
+    stage: Entity<Stage>,
+    subject: Subject,
     wall: Wall,
     sheets: Entity<Sheets>,
     place: Anchor,
@@ -31,8 +30,8 @@ pub struct BoardMini {
 impl BoardMini {
     pub fn new(
         library: Entity<Library>,
-        page: WeakEntity<GamesPage>,
-        game_id: i64,
+        stage: &Entity<Stage>,
+        subject: Subject,
         cx: &mut Context<Self>,
     ) -> BoardMini {
         let sheets = cx.new(Sheets::new);
@@ -40,9 +39,9 @@ impl BoardMini {
         cx.observe(&sheets, |_, _, cx| cx.notify()).detach();
         let mut mini = BoardMini {
             library,
-            page,
-            game_id,
-            wall: Wall::default(),
+            stage: stage.clone(),
+            subject,
+            wall: Wall::new(Board::default(), theme(cx).style.board),
             sheets,
             place: Anchor::default(),
         };
@@ -51,10 +50,12 @@ impl BoardMini {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let id = self.game_id;
-        let board = self.library.update(cx, |library, cx| library.board(id, cx));
+        let subject = self.subject;
+        let board = self
+            .library
+            .update(cx, |library, cx| library.board(subject, cx));
         if let Some(board) = board {
-            self.wall = Wall::new(board);
+            self.wall = Wall::new(board, theme(cx).style.board);
             let wall = &self.wall;
             self.sheets.update(cx, |sheets, cx| {
                 sheets.retain(|id| wall.piece(id).is_some(), cx);
@@ -63,14 +64,23 @@ impl BoardMini {
         cx.notify();
     }
 
-    fn paint(&self, area: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn paint(&mut self, area: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let theme = theme(cx);
-        let (dark, radius) = (theme.dark, theme.radius.cover);
+        let (look, radius) = (theme.style.board, theme.radius.cover);
+        self.wall.dress(look);
         let view = mini_view(&self.wall, area.size);
         let (zoom, place) = (view.zoom(), |spot| view.to_screen(area, spot));
-        paint_cork(area, FRAME, view, dark, window, cx);
+        paint_ground(area, radius, view, None, window, cx);
         let density = zoom * window.scale_factor();
-        inside_frame(area, FRAME, window, |window| {
+        let tie = |window: &mut Window| {
+            for (_, from, to) in self.wall.ends() {
+                Curve::at_rest(from, to, look).paint(place, zoom, false, look, window);
+            }
+        };
+        inside_frame(area, radius, window, |window| {
+            if look == BoardLook::Panel {
+                tie(window);
+            }
             for piece in &self.wall.pieces {
                 let image = self.sheets.update(cx, |sheets, cx| {
                     sheets.show(piece.pinned.id, &piece.sheet, density, cx)
@@ -86,15 +96,23 @@ impl BoardMini {
                     );
                 }
             }
-            for (_, from, to) in self.wall.ends() {
-                Curve::at_rest(from, to).paint(place, zoom, false, window);
+            if look == BoardLook::Paper {
+                tie(window);
             }
             for Piece { pinned, .. } in &self.wall.pieces {
                 let tied = self.wall.is_tied(pinned.id);
-                paint_pin(place(pinned.spot), &pinned.scrap, zoom, tied, false, window);
+                paint_pin(
+                    place(pinned.spot),
+                    &pinned.scrap,
+                    zoom,
+                    tied,
+                    false,
+                    look,
+                    window,
+                );
             }
         });
-        paint_frame(area, FRAME, radius, window, cx);
+        paint_frame(area, radius, window, cx);
     }
 }
 
@@ -111,11 +129,12 @@ impl Render for BoardMini {
         };
         let theme = theme(cx);
         let radius = theme.radius.cover;
+        let edge = frame_width(radius) + 8.;
         let (ring, hover) = (theme.focus_ring(), theme.shadow(26.));
         let label = h_flex()
             .absolute()
-            .left(px(FRAME + 7.))
-            .bottom(px(FRAME + 7.))
+            .left(px(edge))
+            .bottom(px(edge))
             .gap(px(5.))
             .pl(px(7.))
             .pr(px(9.))
@@ -150,10 +169,9 @@ impl Render for BoardMini {
             .child(label)
             .focus_visible(move |style| style.shadow(ring))
             .on_click(cx.listener(|this, _, window, cx| {
-                let (id, home) = (this.game_id, this.place.clone());
-                this.page
-                    .update(cx, |page, cx| page.open_board(id, home, window, cx))
-                    .ok();
+                let (subject, home) = (this.subject, this.place.clone());
+                this.stage
+                    .update(cx, |stage, cx| stage.open(subject, home, window, cx));
             }))
     }
 }

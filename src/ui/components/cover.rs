@@ -3,12 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Pixels, Point, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, point,
-    prelude::FluentBuilder as _, px,
+    AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FontWeight,
+    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Point, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
+    canvas, div, fill, img, point, prelude::FluentBuilder as _, px, size,
 };
 
+use super::motion::glide;
+use super::survey::paint_brackets;
 use super::tilt::Tilt;
 use super::{Anchor, PAGE_GAP, PAGE_TOP, TestId as _, h_flex, v_flex};
 use crate::ui::theme::{TextRamp as _, theme};
@@ -116,6 +118,38 @@ pub fn pointer_in(area: Bounds<Pixels>, at: Point<Pixels>) -> Point<f32> {
     )
 }
 
+/// 乗せたカバーに照準を合わせる動き。四隅の線が外へ開き、明るい線が上から下へ通る。
+fn aim(id: (&'static str, u64), on: bool, cx: &App) -> impl IntoElement + use<> {
+    let (ink, accent) = (theme(cx).mark, theme(cx).accent);
+    let goal = if on { 1. } else { 0. };
+    let paint = move |area: Bounds<Pixels>, amount: f32, window: &mut Window| {
+        paint_brackets(area, 1. + 5. * amount, 8. + 14. * amount, ink, window);
+        let base = size(area.size.width * amount, px(4.));
+        let foot = Bounds::new(point(area.left(), area.bottom() - px(4.)), base);
+        window.paint_quad(fill(foot, accent));
+        if on && amount < 0.98 {
+            let at = point(area.left(), area.top() + area.size.height * amount);
+            let line = Bounds::new(at, size(area.size.width, px(2.)));
+            window.paint_quad(fill(line, accent.opacity(1. - amount * 0.5)));
+        }
+    };
+    let id = ElementId::from(SharedString::from(format!("aim-{}-{}", id.0, id.1)));
+    let spring = glide(cx).with_epsilon(0.005).to(goal);
+    div()
+        .absolute()
+        .inset_0()
+        .with_spring(id, spring, move |this, amount| match amount > 0.01 {
+            true => this.child(
+                canvas(
+                    |_, _, _| {},
+                    move |area, _, window, _| paint(area, amount.min(1.), window),
+                )
+                .size_full(),
+            ),
+            false => this,
+        })
+}
+
 /// 一覧の1枚。カバーと、題名と、その下の1行。押したときの動作は、置く側が付ける。
 pub struct CoverTile {
     /// 種類の名前とidで見分ける。
@@ -157,6 +191,13 @@ impl CoverTile {
         let (flat, pressed) = (theme.control, theme.control_hover);
         let picture = cover(path.as_deref(), Some(&title), radius, cx);
         let picture = match effects {
+            true if theme.scans() => div()
+                .relative()
+                .size_full()
+                .shadow(theme.shadow(14.))
+                .child(picture)
+                .child(aim((kind, id as u64), pointer.is_some(), cx))
+                .into_any_element(),
             true => Tilt {
                 id,
                 path,

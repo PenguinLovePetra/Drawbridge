@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{
     AnimationExt as _, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    px,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::motion::{ease_out, entrance, glide};
@@ -137,6 +137,10 @@ impl Toasts {
             Severity::Success => (Icon::CheckmarkCircle, theme.success),
             Severity::Error => (Icon::ErrorCircle, theme.critical),
         };
+        let band = match shown.toast.severity {
+            Severity::Info => theme.accent,
+            _ => color,
+        };
         let action = shown.toast.action.clone().map(|(label, handler)| {
             Button::new(("toast-action", id))
                 .label(label)
@@ -161,6 +165,18 @@ impl Toasts {
             .py(px(10.))
             .gap_3()
             .child(shown.bounds.marker())
+            .when(theme.is_survey(), |this| {
+                // 種類が分かる色の帯を、左の端に付ける。
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(4.))
+                        .bg(band),
+                )
+            })
             .child(icon(glyph, 20.).text_color(color))
             .child(div().flex_1().min_w_0().child(shown.toast.message.clone()))
             .children(action)

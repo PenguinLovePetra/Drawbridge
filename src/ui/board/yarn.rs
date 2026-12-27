@@ -8,10 +8,13 @@ use gpui::{
 };
 
 use crate::domain::{Scrap, Spot, Yarn};
+use crate::ui::theme::BoardLook;
 
 /// たるんだ紐の揺れ。少し揺れてから止まる。
 const SWING: SpringConfig = SpringConfig::new(150., 8.5, 1.);
 const COLOR: u32 = 0xc4212b;
+/// 札をつなぐ線の、縁と芯。
+const WIRE: (u32, u32) = (0x141618, 0xffee00);
 
 /// 両端と、間を引っぱる点。
 #[derive(Clone, Copy)]
@@ -22,10 +25,13 @@ pub struct Curve {
 }
 
 impl Curve {
-    /// 止まっているときの、重さでたるんだ形。
-    pub fn at_rest(from: Spot, to: Spot) -> Curve {
+    /// 止まっているときの形。紐は重さでたるみ、札をつなぐ線はまっすぐになる。
+    pub fn at_rest(from: Spot, to: Spot, look: BoardLook) -> Curve {
         let length = (to.x - from.x).hypot(to.y - from.y);
-        let sag = (length * 0.13 + 14.).min(110.);
+        let sag = match look {
+            BoardLook::Paper => (length * 0.13 + 14.).min(110.),
+            BoardLook::Panel => 0.,
+        };
         let pull = Spot::new((from.x + to.x) / 2., (from.y + to.y) / 2. + sag);
         Curve { from, pull, to }
     }
@@ -61,6 +67,7 @@ impl Curve {
         place: impl Fn(Spot) -> Point<Pixels>,
         zoom: f32,
         strong: bool,
+        look: BoardLook,
         window: &mut Window,
     ) {
         let (from, pull, to) = (place(self.from), place(self.pull), place(self.to));
@@ -77,6 +84,11 @@ impl Curve {
                 window.paint_path(path, color);
             }
         };
+        if look == BoardLook::Panel {
+            stroke(width * 1.9, 0., None, rgb(WIRE.0).into());
+            stroke(width * 0.9, 0., None, rgb(WIRE.1).into());
+            return;
+        }
         stroke(
             width * 1.15,
             4.5 * zoom.min(1.5),
@@ -101,11 +113,14 @@ impl Swings {
         yarns: impl Iterator<Item = (Yarn, Spot, Spot)>,
         elapsed: f32,
         still: bool,
+        look: BoardLook,
     ) -> bool {
+        // まっすぐな線は揺れない。
+        let still = still || look == BoardLook::Panel;
         let mut moving = false;
         let mut next = HashMap::new();
         for (yarn, from, to) in yarns {
-            let goal = Curve::at_rest(from, to).pull;
+            let goal = Curve::at_rest(from, to, look).pull;
             let rest = |position| SpringState {
                 position,
                 velocity: 0.,
@@ -128,18 +143,18 @@ impl Swings {
     }
 
     /// はじめから落ち着いた形で現れるようにする。
-    pub fn settle(&mut self, yarns: impl Iterator<Item = (Yarn, Spot, Spot)>) {
-        self.advance(yarns, 0., true);
+    pub fn settle(&mut self, yarns: impl Iterator<Item = (Yarn, Spot, Spot)>, look: BoardLook) {
+        self.advance(yarns, 0., true, look);
     }
 
-    pub fn curve(&self, yarn: Yarn, from: Spot, to: Spot) -> Curve {
+    pub fn curve(&self, yarn: Yarn, from: Spot, to: Spot, look: BoardLook) -> Curve {
         match self.0.get(&yarn) {
             Some([x, y]) => Curve {
                 from,
                 pull: Spot::new(x.position, y.position),
                 to,
             },
-            None => Curve::at_rest(from, to),
+            None => Curve::at_rest(from, to, look),
         }
     }
 }
@@ -160,6 +175,7 @@ pub fn paint_pin(
     zoom: f32,
     tied: bool,
     strong: bool,
+    look: BoardLook,
     window: &mut Window,
 ) {
     let radius = (7.6 * zoom).clamp(2.2, 13.) * if strong { 1.25 } else { 1. };
@@ -173,6 +189,16 @@ pub fn paint_pin(
     let shadow = BoxShadow::new(px(radius * 0.35), px(radius * 0.7), black().opacity(0.5))
         .blur_radius(px(radius * 0.8));
     window.paint_drop_shadows(base, px(radius).into(), &[shadow]);
+    if look == BoardLook::Panel {
+        // 白い節。線がつながると、芯に色が入る。
+        let core = Hsla::from(rgb(if tied { WIRE.1 } else { WIRE.0 }));
+        let layers = [(1., rgb(WIRE.0).into()), (0.78, white()), (0.42, core)];
+        for (share, color) in layers {
+            let bounds = circle(0., 0., share);
+            window.paint_quad(fill(bounds, color).corner_radii(bounds.size.width / 2.));
+        }
+        return;
+    }
     if tied {
         let ring = circle(0., 0.12, 1.28);
         let mut knot = fill(ring, transparent_black())
@@ -197,16 +223,20 @@ pub fn paint_pin(
 mod tests {
     use super::*;
 
+    const LOOK: BoardLook = BoardLook::Paper;
+
     #[test]
     fn a_yarn_hangs_and_can_be_pointed_at() {
         let (from, to) = (Spot::new(0., 0.), Spot::new(400., 0.));
-        let curve = Curve::at_rest(from, to);
+        let curve = Curve::at_rest(from, to, LOOK);
         assert_eq!(curve.point(0.), from);
         let middle = curve.point(0.5);
         assert!(middle.x == 200. && middle.y > 20.);
         assert!(curve.distance(middle) < 0.5);
         assert!(curve.distance(middle.shifted(0., 30.)) > 25.);
         assert!(curve.distance(Spot::new(-50., 0.)) >= 49.);
+        let wire = Curve::at_rest(from, to, BoardLook::Panel);
+        assert_eq!(wire.point(0.5), Spot::new(200., 0.));
     }
 
     #[test]
@@ -215,16 +245,19 @@ mod tests {
         let ends = (Spot::new(0., 0.), Spot::new(400., 0.));
         let tied = || std::iter::once((yarn, ends.0, ends.1));
         let mut swings = Swings::default();
-        assert!(swings.advance(tied(), 0.001, false));
-        let low = |swings: &Swings| swings.curve(yarn, ends.0, ends.1).point(0.5).y;
+        assert!(swings.advance(tied(), 0.001, false, LOOK));
+        let low = |swings: &Swings| swings.curve(yarn, ends.0, ends.1, LOOK).point(0.5).y;
         assert!(low(&swings) < 2.);
         let mut frames = 0;
-        while swings.advance(tied(), 1. / 60., false) {
+        while swings.advance(tied(), 1. / 60., false, LOOK) {
             frames += 1;
             assert!(frames < 300, "止まらない");
         }
-        assert_eq!(low(&swings), Curve::at_rest(ends.0, ends.1).point(0.5).y);
-        swings.advance(std::iter::empty(), 0., false);
+        assert_eq!(
+            low(&swings),
+            Curve::at_rest(ends.0, ends.1, LOOK).point(0.5).y
+        );
+        swings.advance(std::iter::empty(), 0., false, LOOK);
         assert!(swings.0.is_empty(), "外した紐は忘れる");
     }
 }

@@ -137,6 +137,38 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (from_id, to_id)
     );
 ",
+    // ボードを、アニメにも持たせる。どちらか一方だけが入る。
+    "
+    CREATE TABLE new_items (
+        id       INTEGER PRIMARY KEY,
+        game_id  INTEGER REFERENCES games(id) ON DELETE CASCADE,
+        anime_id INTEGER REFERENCES anime(id) ON DELETE CASCADE,
+        x        REAL NOT NULL,
+        y        REAL NOT NULL,
+        stack    INTEGER NOT NULL,
+        kind     TEXT NOT NULL,
+        text     TEXT NOT NULL,
+        url      TEXT,
+        paper    TEXT,
+        picture  TEXT,
+        ratio    REAL,
+        CHECK ((game_id IS NULL) <> (anime_id IS NULL))
+    );
+    CREATE TABLE new_yarns (
+        from_id INTEGER NOT NULL REFERENCES new_items(id) ON DELETE CASCADE,
+        to_id   INTEGER NOT NULL REFERENCES new_items(id) ON DELETE CASCADE,
+        PRIMARY KEY (from_id, to_id)
+    );
+    INSERT INTO new_items (id, game_id, x, y, stack, kind, text, url, paper, picture, ratio)
+        SELECT id, game_id, x, y, stack, kind, text, url, paper, picture, ratio FROM board_items;
+    INSERT INTO new_yarns SELECT from_id, to_id FROM board_yarns;
+    DROP TABLE board_yarns;
+    DROP TABLE board_items;
+    ALTER TABLE new_items RENAME TO board_items;
+    ALTER TABLE new_yarns RENAME TO board_yarns;
+    CREATE INDEX board_items_by_game ON board_items(game_id, stack);
+    CREATE INDEX board_items_by_anime ON board_items(anime_id, stack);
+",
 ];
 
 /// 名前を変える前の、データのフォルダの名前。

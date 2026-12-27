@@ -14,7 +14,13 @@ use crate::ui::theme::theme;
 
 /// 枠の色と、塗る色。
 fn colors(cx: &App) -> [Hsla; 2] {
-    [theme(cx).text_secondary, theme(cx).star]
+    let theme = theme(cx);
+    let empty = match theme.has_solid_icons() {
+        // 塗りつぶした星では、付けた星に見えない薄さにする。
+        true => theme.text_secondary.opacity(0.28),
+        false => theme.text_secondary,
+    };
+    [empty, theme.star]
 }
 
 /// 星1つ。枠の上に、塗った分だけを重ねる。

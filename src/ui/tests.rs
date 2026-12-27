@@ -471,6 +471,11 @@ async fn each_style_has_its_own_colors(cx: &mut TestAppContext) {
     for style in styles() {
         ui.click("theme-style");
         ui.click(&format!("menu-{}", style.name));
+        if !style.follows_system() {
+            assert!(!ui.exists("theme-color"), "1つしかない色は選ばせない");
+            assert_eq!(look(&mut ui).1, style.palettes[0].key);
+            continue;
+        }
         for palette in &style.palettes {
             ui.click("theme-color");
             ui.click(&format!("menu-{}", palette.name));
@@ -611,6 +616,20 @@ async fn anime_is_recorded_episode_by_episode(cx: &mut TestAppContext) {
     let subject = Subject::Anime(1);
     let memos = library.update(&mut ui.cx, |library, cx| library.memos(subject, cx));
     assert_eq!(memos.unwrap()[0].text, "よかった");
+
+    // ゲームと同じボードを持つ。
+    ui.click("open-board");
+    ui.click("board-pin");
+    ui.click("menu-メモ");
+    ui.type_into("board-text", "3話の伏線");
+    ui.click("ok");
+    let board = library.update(&mut ui.cx, |library, cx| library.board(subject, cx));
+    assert_eq!(board.unwrap().items.len(), 1);
+    ui.press("alt-left");
+    assert!(
+        !ui.exists("board") && ui.exists("watched"),
+        "ボードから詳細へ戻る"
+    );
 
     ui.click("back");
     ui.click("anime-activity");

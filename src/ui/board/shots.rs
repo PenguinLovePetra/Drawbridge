@@ -13,7 +13,7 @@ use gpui::{
 use image::Frame;
 
 use crate::app::{Library, PictureSource, picture_sample};
-use crate::domain::{Screenshot, Spot, format_date_time};
+use crate::domain::{Screenshot, Spot, Subject, format_date_time};
 use crate::ui::components::layers::open_dialog;
 use crate::ui::components::{Form, Scroll, TestId as _, h_flex, scrollbar, v_flex};
 use crate::ui::icon::{Icon, icon};
@@ -25,7 +25,7 @@ const DATE: f32 = 24.;
 
 struct ShotsForm {
     library: Entity<Library>,
-    game_id: i64,
+    subject: Subject,
     near: Spot,
     /// 探し終わるまでは `None`。
     shots: Option<Vec<Screenshot>>,
@@ -38,13 +38,13 @@ struct ShotsForm {
 
 pub fn open_shots(
     library: Entity<Library>,
-    game_id: i64,
+    subject: Subject,
     near: Spot,
     window: &mut Window,
     cx: &mut App,
 ) {
     let form = cx.new(|cx| {
-        let found = library.update(cx, |library, cx| library.find_screenshots(game_id, cx));
+        let found = library.update(cx, |library, cx| library.find_screenshots(subject, cx));
         cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this: &mut ShotsForm, cx| {
@@ -54,13 +54,13 @@ pub fn open_shots(
             .ok();
         })
         .detach();
-        ShotsForm::new(library, game_id, near, cx)
+        ShotsForm::new(library, subject, near, cx)
     });
     open_dialog(form, window, cx);
 }
 
 impl ShotsForm {
-    fn new(library: Entity<Library>, game_id: i64, near: Spot, cx: &mut Context<Self>) -> Self {
+    fn new(library: Entity<Library>, subject: Subject, near: Spot, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             for sample in this.samples.drain().filter_map(|(_, sample)| sample) {
                 cx.drop_image(sample, None);
@@ -70,7 +70,7 @@ impl ShotsForm {
         let list = UniformListScrollHandle::new();
         ShotsForm {
             library,
-            game_id,
+            subject,
             near,
             shots: None,
             chosen: BTreeSet::new(),
@@ -213,9 +213,9 @@ impl Form for ShotsForm {
         let sources = chosen
             .filter_map(|&ix| Some(PictureSource::File(shots.get(ix)?.path.clone())))
             .collect();
-        let (game_id, near) = (self.game_id, self.near);
+        let (subject, near) = (self.subject, self.near);
         self.library.update(cx, |library, cx| {
-            library.pin_pictures(game_id, near, sources, cx)
+            library.pin_pictures(subject, near, sources, cx)
         });
         true
     }
@@ -239,7 +239,10 @@ impl Render for ShotsForm {
                 .gap_2()
                 .text_color(secondary)
                 .child(icon(Icon::Images, 32.).text_color(secondary))
-                .child("このゲームのスクリーンショットは見つかりませんでした")
+                .child(match self.subject {
+                    Subject::Game(_) => "このゲームのスクリーンショットは見つかりませんでした",
+                    Subject::Anime(_) => "見た日のスクリーンショットは見つかりませんでした",
+                })
                 .child(
                     div()
                         .caption()

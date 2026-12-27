@@ -4,17 +4,18 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Font, FontFallbacks,
-    FontWeight, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea, actions,
-    div, font, prelude::FluentBuilder as _, px, relative, rgb, white,
+    FontWeight, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathBuilder,
+    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    WindowControlArea, actions, canvas, div, font, point, prelude::FluentBuilder as _, px,
+    relative, rgb, white,
 };
 
 use super::anime::{self, AnimePage};
 use super::components::layers::{self, FocusNext, FocusPrevious, has_modal, show_toast};
-use super::components::motion::{Glider, rise};
+use super::components::motion::{Glider, Sweep, rise, sweep};
 use super::components::palette::{self, PaletteItem};
 use super::components::{
-    Anchor, Button, Layers, Severity, TestId as _, Toast, backdrop, h_flex, lively, tooltip, v_flex,
+    Anchor, Button, Layers, Severity, TestId as _, Toast, h_flex, lively, survey, tooltip, v_flex,
 };
 use super::effects::set_motion;
 use super::games::{self, GamesPage};
@@ -155,13 +156,16 @@ impl AppView {
         let theme = theme(cx);
         let compact = compact(window);
         let selected = Anchor::default();
+        let survey = theme.is_survey();
         let item = |page: Page| {
             let active = self.page == page;
             let (color, glyph) = match active {
                 true => (theme.accent_text, page.active_icon()),
-                false => (theme.text_secondary, page.icon()),
+                false => (theme.rail_text_secondary, page.icon()),
             };
-            let (ring, hover, pressed) = (theme.focus_ring(), theme.control, theme.control_hover);
+            let ring = theme.rail_ring();
+            let hover = theme.rail_text.opacity(theme.control.a);
+            let pressed = theme.rail_text.opacity(theme.control_hover.a);
             let plays = self.plays[page as usize];
             h_flex()
                 .id(page.label())
@@ -210,7 +214,16 @@ impl AppView {
             .font(theme.display.clone())
             .text_size(px(16.))
             .font_weight(FontWeight::BOLD)
-            .when(!compact, |this| this.child("Drawbridge"));
+            .text_color(theme.rail_text)
+            .map(|this| match (survey, compact) {
+                (true, true) => this.justify_center().child(emblem(theme.accent)),
+                (true, false) => this
+                    .gap(px(9.))
+                    .child(emblem(theme.accent))
+                    .child("DRAWBRIDGE"),
+                (false, true) => this,
+                (false, false) => this.child("Drawbridge"),
+            });
         let glider = |id, color| Glider::new(id, Some(selected.clone()), color);
         v_flex()
             .id("navigation")
@@ -227,10 +240,14 @@ impl AppView {
                 true => theme.stroke,
                 false => theme.divider,
             })
-            .bg(theme.card)
+            .bg(theme.rail)
             .shadow(theme.shadow(12.))
+            .children(survey::rail_backdrop(cx))
             .child(glider("nav-highlight", theme.accent_soft))
-            .child(glider("nav-line", theme.mark).line())
+            .child(
+                // 暗いサイドバーでは、選択を示す黒い線が沈んでしまう。
+                glider("nav-line", if survey { theme.accent } else { theme.mark }).line(),
+            )
             .child(logo)
             .children(features)
             .child(div().flex_1())
@@ -239,10 +256,35 @@ impl AppView {
     }
 }
 
+/// 名前の前に置く印。左下の欠けた四角。
+fn emblem(color: gpui::Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |area, _, window, _| {
+            let mut path = PathBuilder::fill();
+            let cut = area.size.height * 0.42;
+            path.move_to(area.origin);
+            path.line_to(area.top_right());
+            path.line_to(area.bottom_right());
+            path.line_to(area.bottom_left() + point(cut, px(0.)));
+            path.line_to(area.bottom_left() - point(px(0.), cut));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .flex_shrink_0()
+    .size(px(16.))
+}
+
 /// 押すと検索が開く、入力欄の形をしたボタン。
 fn search_button(cx: &App) -> impl IntoElement + use<> {
     let theme = theme(cx);
-    let (hover, ring) = (theme.card.blend(theme.control), theme.focus_ring());
+    let (hover, ring) = (
+        theme.button_if_solid().blend(theme.control),
+        theme.focus_ring(),
+    );
     h_flex()
         .id("search")
         .test_id("search")
@@ -259,15 +301,31 @@ fn search_button(cx: &App) -> impl IntoElement + use<> {
         .rounded(px(theme.radius.pill))
         .border_1()
         .border_color(theme.stroke)
-        .bg(theme.card)
+        .bg(theme.button_if_solid())
         .shadow(theme.shadow(16.))
         .text_color(theme.text_secondary)
         .hover(move |style| style.bg(hover))
         .focus_visible(move |style| style.shadow(ring))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))
-        .child(icon(Icon::Search, 16.).text_color(theme.text))
-        .child(div().flex_1().truncate().child("検索"))
-        .child(div().caption().child("Ctrl K"))
+        .map(|this| {
+            let glyph = |color| icon(Icon::Search, 16.).text_color(color);
+            let (name, key) = (
+                div().flex_1().truncate().child("検索"),
+                div().caption().child("Ctrl K"),
+            );
+            match theme.has_badges() {
+                // 右端の丸にアイコンを入れる。ほかの大事なボタンと同じ形。
+                true => this.pr(px(6.)).child(name).child(key).child(
+                    h_flex()
+                        .justify_center()
+                        .size(px(28.))
+                        .rounded(px(14.))
+                        .bg(theme.mark)
+                        .child(glyph(theme.accent)),
+                ),
+                false => this.child(glyph(theme.text)).child(name).child(key),
+            }
+        })
 }
 
 fn palette_items(
@@ -415,12 +473,18 @@ impl Render for AppView {
             Page::Settings => self.settings.clone().into_any_element(),
         };
         // ページが変わるたびに、新しい中身が浮き上がる。
-        let content = rise(
-            div().size_full().child(page),
-            ("page", self.page as usize),
-            0,
-        )
-        .into_any_element();
+        let content = div().size_full().child(page);
+        let veil = sweep(
+            ("page-sweep", self.page as usize),
+            Sweep::Right,
+            theme(cx).page,
+            0.,
+            cx,
+        );
+        let content = match veil {
+            Some(veil) => content.relative().child(veil).into_any_element(),
+            None => rise(content, ("page", self.page as usize), 0, cx).into_any_element(),
+        };
         let sidebar = self.render_sidebar(window, cx);
         window_frame(Some(sidebar), content, window, cx)
             .track_focus(&self.focus)
@@ -474,7 +538,7 @@ fn window_frame(
         .body()
         .bg(theme.page)
         .text_color(theme.text)
-        .children(backdrop(cx))
+        .children(survey::backdrop(cx))
         .on_action(|_: &FocusNext, window, cx| layers::focus_next(window, cx))
         .on_action(|_: &FocusPrevious, window, cx| layers::focus_previous(window, cx))
         .children(sidebar)

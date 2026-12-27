@@ -3,12 +3,14 @@
 use gpui::{ClipboardItem, Entity, Modifiers, MouseButton, TestAppContext, point, px};
 
 use crate::app::Library;
-use crate::domain::{Board, Paper, Scrap, Spot, Yarn};
+use crate::domain::{Board, Paper, Scrap, Spot, Subject, Yarn};
 use crate::ui::tests::Ui;
 
 fn board(ui: &mut Ui) -> Board {
     let library: Entity<Library> = ui.library_entity();
-    let board = library.update(&mut ui.cx, |library, cx| library.board(1, cx));
+    let board = library.update(&mut ui.cx, |library, cx| {
+        library.board(Subject::Game(1), cx)
+    });
     board.unwrap()
 }
 
@@ -27,7 +29,7 @@ async fn open(cx: &mut TestAppContext, spots: &[(f32, f32)]) -> Ui {
     library.update(&mut ui.cx, |library, cx| {
         for (ix, &(x, y)) in spots.iter().enumerate() {
             let text = format!("メモ{}", ix + 1);
-            assert!(library.pin_note(1, Spot::new(x, y), &text, Paper::Pink, cx));
+            assert!(library.pin_note(Subject::Game(1), Spot::new(x, y), &text, Paper::Pink, cx));
         }
     });
     ui.click("game-1");

@@ -16,6 +16,7 @@ mod peek;
 mod rating;
 mod scroll;
 mod select;
+pub mod survey;
 mod tilt;
 mod toast;
 
@@ -40,12 +41,12 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Background, Bounds, ClickEvent, Context, Div,
     ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, KeyBinding, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Window, div, fill, pattern_slash, point,
-    prelude::FluentBuilder as _, px, size, white,
+    Pixels, Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, white,
 };
 
 use super::icon::{Icon, icon};
-use super::theme::{Backdrop, Corners, TextRamp as _, theme};
+use super::theme::{TextRamp as _, theme};
+use survey::{corner_marks, slashes};
 
 /// 部品から呼び出し側へ知らせる処理。
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -158,6 +159,8 @@ pub fn section(
     shadows: &CardShadows,
     cx: &App,
 ) -> Div {
+    let theme = theme(cx);
+    let survey = theme.is_survey();
     shadows
         .card(cx)
         .flex()
@@ -175,11 +178,43 @@ pub fn section(
                     h_flex()
                         .gap_2()
                         .body_strong()
-                        .child(icon(glyph, 18.).text_color(theme(cx).text_secondary))
+                        .when(survey, |this| {
+                            this.child(div().w(px(4.)).h(px(18.)).mr(px(2.)).bg(theme.accent))
+                        })
+                        .child(icon(glyph, 18.).text_color(match survey {
+                            true => theme.text,
+                            false => theme.text_secondary,
+                        }))
                         .child(title),
                 )
+                .when(survey, |this| {
+                    // 見出しから右へ伸びる線と、その端の印。
+                    this.child(
+                        h_flex()
+                            .flex_1()
+                            .px_4()
+                            .child(div().flex_1().h(px(1.)).bg(theme.groove))
+                            .child(div().size(px(4.)).bg(theme.mark)),
+                    )
+                })
                 .children(action),
         )
+}
+
+pub fn field(glyph: Icon, label: &'static str, control: impl IntoElement, cx: &App) -> Div {
+    let color = theme(cx).text_secondary;
+    v_flex()
+        .gap(px(6.))
+        .child(
+            h_flex()
+                .gap(px(6.))
+                .caption()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color)
+                .child(icon(glyph, 14.).text_color(color))
+                .child(label),
+        )
+        .child(control)
 }
 
 /// 記録を読むときに目立たないよう、その行にマウスを乗せるまでは薄くしておく。
@@ -199,7 +234,12 @@ pub fn delete_button(
         )
 }
 
-/// 浮いた面。輪郭、影、角の飾りはスタイルで決まるので、面を作るときは必ずこれを使う。
+/// ページの見出しの前に置く印。
+pub fn heading_mark(cx: &App) -> Option<impl IntoElement + use<>> {
+    slashes(cx)
+}
+
+/// 浮いた面。輪郭と影はスタイルで決まるので、面を作るときは必ずこれを使う。
 pub fn surface(fill: Hsla, radius: f32, elevation: f32, cx: &App) -> Div {
     let theme = theme(cx);
     div()
@@ -209,15 +249,12 @@ pub fn surface(fill: Hsla, radius: f32, elevation: f32, cx: &App) -> Div {
         .border_color(theme.stroke)
         .bg(fill)
         .shadow(theme.shadow(elevation))
-        .when(theme.style.surface.corners == Corners::Brackets, |this| {
-            this.child(brackets(theme.mark))
-        })
 }
 
 /// ページに置くカード。
 pub fn card(cx: &App) -> Div {
     let theme = theme(cx);
-    surface(theme.card, theme.radius.card, 16., cx)
+    surface(theme.card, theme.radius.card, 16., cx).children(corner_marks(cx))
 }
 
 /// 並んだカードの影。
@@ -255,74 +292,6 @@ impl CardShadows {
             .shadow(Vec::new())
             .child(marker.absolute().inset_0())
     }
-}
-
-/// 四隅だけをなぞる線。
-fn brackets(color: Hsla) -> impl IntoElement {
-    const LENGTH: f32 = 9.;
-    const WIDTH: f32 = 2.;
-    gpui::canvas(
-        |_, _, _| {},
-        move |area, _, window, _| {
-            for (width, height) in [(LENGTH, WIDTH), (WIDTH, LENGTH)] {
-                let line = size(px(width), px(height));
-                for x in [area.left(), area.right() - line.width] {
-                    for y in [area.top(), area.bottom() - line.height] {
-                        window.paint_quad(fill(Bounds::new(point(x, y), line), color));
-                    }
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// ページの地の模様。
-pub fn backdrop(cx: &App) -> Option<impl IntoElement + use<>> {
-    const STEP: f32 = 40.;
-    let theme = theme(cx);
-    let color = theme.pattern;
-    (theme.style.surface.backdrop == Backdrop::Grid).then(|| {
-        gpui::canvas(
-            |_, _, _| {},
-            move |area, _, window, _| {
-                let steps = |length: Pixels| {
-                    (1..=(length.as_f32() / STEP) as usize).map(|ix| px(ix as f32 * STEP))
-                };
-                for x in steps(area.size.width) {
-                    let line = Bounds::new(
-                        area.origin + point(x, px(0.)),
-                        size(px(1.), area.size.height),
-                    );
-                    window.paint_quad(fill(line, color));
-                }
-                for y in steps(area.size.height) {
-                    let line = Bounds::new(
-                        area.origin + point(px(0.), y),
-                        size(area.size.width, px(1.)),
-                    );
-                    window.paint_quad(fill(line, color));
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
-    })
-}
-
-/// ページの見出しの前に置く印。
-pub fn heading_mark(cx: &App) -> Option<Div> {
-    let theme = theme(cx);
-    theme.style.surface.heading_mark.then(|| {
-        let bar = |width: f32| div().h(px(20.)).w(px(width));
-        h_flex()
-            .flex_shrink_0()
-            .gap(px(3.))
-            .pr_2()
-            .child(bar(6.).bg(theme.accent))
-            .child(bar(16.).bg(pattern_slash(theme.accent, 2., 3.)))
-    })
 }
 
 /// 描画した場所を覚えておき、メニューなどをその隣に出すために使う。

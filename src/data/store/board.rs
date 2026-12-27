@@ -1,4 +1,4 @@
-//! ゲームごとのコルクボード。
+//! ゲームやアニメに1枚ずつある、ボード。
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension as _, Row, params};
 
 use super::Store;
 use crate::data::pictures;
-use crate::domain::{Board, Paper, Picture, Pinned, Scrap, Spot, Yarn};
+use crate::domain::{Board, Paper, Picture, Pinned, Scrap, Spot, Subject, Yarn};
 
 /// 表の列。写真、リンク、メモで、使う列が違う。
 struct Columns<'a> {
@@ -42,6 +42,14 @@ impl Columns<'_> {
             }),
             ratio: picture.map(|picture| picture.ratio),
         }
+    }
+}
+
+/// 持ち主の列と、その番号。
+fn owner(subject: Subject) -> (&'static str, i64) {
+    match subject {
+        Subject::Game(id) => ("game_id", id),
+        Subject::Anime(id) => ("anime_id", id),
     }
 }
 
@@ -81,12 +89,13 @@ impl Store {
         &self.pictures_dir
     }
 
-    pub fn board(&self, game_id: i64) -> Result<Board> {
-        let mut found = self.conn.prepare_cached(
+    pub fn board(&self, subject: Subject) -> Result<Board> {
+        let (owner, owner_id) = owner(subject);
+        let mut found = self.conn.prepare_cached(&format!(
             "SELECT id, x, y, kind, text, url, paper, picture, ratio FROM board_items
-             WHERE game_id = ?1 ORDER BY stack, id",
-        )?;
-        let mut rows = found.query([game_id])?;
+             WHERE {owner} = ?1 ORDER BY stack, id",
+        ))?;
+        let mut rows = found.query([owner_id])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
             if let Some(scrap) = read_scrap(row, &self.pictures_dir)? {
@@ -97,13 +106,13 @@ impl Store {
                 });
             }
         }
-        let mut found = self.conn.prepare_cached(
+        let mut found = self.conn.prepare_cached(&format!(
             "SELECT from_id, to_id FROM board_yarns
-             JOIN board_items ON board_items.id = from_id WHERE game_id = ?1
+             JOIN board_items ON board_items.id = from_id WHERE {owner} = ?1
              ORDER BY from_id, to_id",
-        )?;
+        ))?;
         let yarns = found
-            .query_map([game_id], |row| {
+            .query_map([owner_id], |row| {
                 Ok(Yarn {
                     from: row.get(0)?,
                     to: row.get(1)?,
@@ -114,27 +123,30 @@ impl Store {
     }
 
     /// いちばん手前に貼る。
-    pub fn pin(&self, game_id: i64, spot: Spot, scrap: &Scrap) -> Result<i64> {
-        self.insert_pinned(game_id, None, spot, scrap)?;
+    pub fn pin(&self, subject: Subject, spot: Spot, scrap: &Scrap) -> Result<i64> {
+        self.insert_pinned(subject, None, spot, scrap)?;
         Ok(self.conn.last_insert_rowid())
     }
 
     fn insert_pinned(
         &self,
-        game_id: i64,
+        subject: Subject,
         id: Option<i64>,
         spot: Spot,
         scrap: &Scrap,
     ) -> Result<()> {
         let columns = Columns::of(scrap);
+        let (owner, owner_id) = owner(subject);
         self.conn.execute(
-            "INSERT INTO board_items
-                (id, game_id, x, y, stack, kind, text, url, paper, picture, ratio)
-             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(stack), 0) + 1 FROM board_items),
-                     ?5, ?6, ?7, ?8, ?9, ?10)",
+            &format!(
+                "INSERT INTO board_items
+                    (id, {owner}, x, y, stack, kind, text, url, paper, picture, ratio)
+                 VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(stack), 0) + 1 FROM board_items),
+                         ?5, ?6, ?7, ?8, ?9, ?10)"
+            ),
             params![
                 id,
-                game_id,
+                owner_id,
                 spot.x,
                 spot.y,
                 columns.kind,
@@ -187,8 +199,8 @@ impl Store {
     }
 
     /// 外したものを、付いていた紐と一緒に戻す。
-    pub fn restore_pinned(&self, game_id: i64, item: &Pinned, yarns: &[Yarn]) -> Result<()> {
-        self.insert_pinned(game_id, Some(item.id), item.spot, &item.scrap)?;
+    pub fn restore_pinned(&self, subject: Subject, item: &Pinned, yarns: &[Yarn]) -> Result<()> {
+        self.insert_pinned(subject, Some(item.id), item.spot, &item.scrap)?;
         yarns.iter().try_for_each(|&yarn| self.tie(yarn))
     }
 
@@ -196,7 +208,8 @@ impl Store {
     pub fn tie(&self, yarn: Yarn) -> Result<()> {
         self.conn.execute(
             "INSERT INTO board_yarns (from_id, to_id)
-             SELECT a.id, b.id FROM board_items a JOIN board_items b ON a.game_id = b.game_id
+             SELECT a.id, b.id FROM board_items a JOIN board_items b
+             ON a.game_id IS b.game_id AND a.anime_id IS b.anime_id
              WHERE a.id = ?1 AND b.id = ?2
              ON CONFLICT DO NOTHING",
             params![yarn.from, yarn.to],
@@ -251,8 +264,12 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::super::tests::{TestStore, input};
+    use super::super::{MIGRATIONS, migrate};
     use super::*;
+    use crate::domain::FoundAnime;
 
     fn note(text: &str) -> Scrap {
         Scrap::Note {
@@ -272,8 +289,8 @@ mod tests {
     #[test]
     fn what_is_pinned_comes_back_with_its_yarn() {
         let store = TestStore::new();
-        let game = store.add_game(&input("A")).unwrap();
-        let other = store.add_game(&input("B")).unwrap();
+        let game = Subject::Game(store.add_game(&input("A")).unwrap());
+        let other = Subject::Game(store.add_game(&input("B")).unwrap());
         let picture = pictures::keep(store.pictures_dir(), &png()).unwrap();
         assert_eq!(picture.ratio, 0.5);
         let photo = Scrap::Photo {
@@ -319,9 +336,74 @@ mod tests {
     }
 
     #[test]
+    fn an_anime_has_a_board_of_its_own() {
+        let store = TestStore::new();
+        let found = FoundAnime {
+            anilist_id: 5,
+            title: "B".into(),
+            thumbnail_url: String::new(),
+            cover_url: String::new(),
+            format: "TV",
+            episodes: None,
+            minutes: None,
+            season: String::new(),
+            studio: String::new(),
+        };
+        let game = store.add_game(&input("A")).unwrap();
+        let anime = store.add_anime(&found).unwrap().unwrap();
+        assert_eq!(game, anime, "番号が同じでも混ざらない");
+        let id = anime;
+        let (game, anime) = (Subject::Game(game), Subject::Anime(anime));
+        let a = store.pin(game, Spot::default(), &note("ゲーム")).unwrap();
+        let b = store.pin(anime, Spot::default(), &note("アニメ")).unwrap();
+        let c = store.pin(anime, Spot::default(), &note("人物")).unwrap();
+        store.tie(Yarn::new(a, b).unwrap()).unwrap();
+        store.tie(Yarn::new(b, c).unwrap()).unwrap();
+        let board = store.board(anime).unwrap();
+        assert_eq!((board.items.len(), board.yarns.len()), (2, 1));
+        let board = store.board(game).unwrap();
+        assert_eq!((board.items.len(), board.yarns.len()), (1, 0));
+        store.delete_anime(id).unwrap();
+        assert!(store.board(anime).unwrap().items.is_empty());
+        assert_eq!(store.board(game).unwrap(), board);
+    }
+
+    /// ゲームだけがボードを持っていたころのデータ。
+    #[test]
+    fn boards_made_before_anime_had_them_are_kept() {
+        const BEFORE: usize = 9;
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..BEFORE] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", BEFORE as i64)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO games (id, title, launch_args, added_at) VALUES (4, 'A', '', 0);
+             INSERT INTO board_items (id, game_id, x, y, stack, kind, text, paper)
+                VALUES (7, 4, 1.5, 2, 1, 'note', '右の道', 'blue'),
+                       (9, 4, 3, 4, 2, 'note', '鍵', 'pink');
+             INSERT INTO board_yarns VALUES (7, 9);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let count = |conn: &Connection, sql: &str| -> i64 {
+            conn.query_row(sql, [], |row| row.get(0)).unwrap()
+        };
+        let items = "SELECT COUNT(*) FROM board_items WHERE game_id = 4 AND anime_id IS NULL";
+        let yarns = "SELECT COUNT(*) FROM board_yarns WHERE from_id = 7 AND to_id = 9";
+        assert_eq!((count(&conn, items), count(&conn, yarns)), (2, 1));
+        // 紙を外すと紐も外れる決まりが、名前を変えた後も生きている。
+        conn.execute("DELETE FROM board_items WHERE id = 9", [])
+            .unwrap();
+        assert_eq!(count(&conn, yarns), 0);
+    }
+
+    #[test]
     fn only_pictures_that_are_no_longer_pinned_are_swept() {
         let store = TestStore::new();
-        let game = store.add_game(&input("A")).unwrap();
+        let game = Subject::Game(store.add_game(&input("A")).unwrap());
         let pin = || {
             let picture = pictures::keep(store.pictures_dir(), &png()).unwrap();
             let caption = String::new();

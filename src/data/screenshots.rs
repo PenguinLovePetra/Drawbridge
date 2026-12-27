@@ -1,4 +1,4 @@
-//! PCに残っている、そのゲームのスクリーンショットを探す。
+//! PCに残っている、そのゲームやアニメのスクリーンショットを探す。
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::core::GUID;
 
 use super::steam;
-use crate::domain::{Game, Screenshot, Session, was_playing};
+use crate::domain::{Game, Screenshot, Span, is_during};
 
 /// 選ぶ画面に出す数。
 const MOST: usize = 500;
@@ -18,22 +18,26 @@ const MOST: usize = 500;
 /// 新しい順。
 ///
 /// ゲームが自分のフォルダに撮ったものは、すべて出す。Windowsのフォルダにはほかの画像も入るので、
-/// 遊んでいる間に撮ったものだけにする。
-pub fn find(game: &Game, sessions: &[Session]) -> Vec<Screenshot> {
+/// `times` の間、つまり遊んだり見たりしていた間に撮ったものだけにする。
+pub fn find(game: Option<&Game>, times: &[Span]) -> Vec<Screenshot> {
     let mut own = Vec::new();
-    if let Some(appid) = game.steam_appid {
-        own.extend(steam::screenshot_dirs(appid));
+    if let Some(game) = game {
+        own.extend(
+            game.steam_appid
+                .iter()
+                .flat_map(|&id| steam::screenshot_dirs(id)),
+        );
+        own.extend(game.install_dir.iter().map(|dir| dir.join("Screenshots")));
     }
-    own.extend(game.install_dir.iter().map(|dir| dir.join("Screenshots")));
     let shared = [&FOLDERID_Screenshots, &FOLDERID_AppCaptures];
     let shared: Vec<PathBuf> = shared.into_iter().filter_map(known_folder).collect();
-    collect(&own, &shared, sessions)
+    collect(&own, &shared, times)
 }
 
-fn collect(own: &[PathBuf], shared: &[PathBuf], sessions: &[Session]) -> Vec<Screenshot> {
+fn collect(own: &[PathBuf], shared: &[PathBuf], times: &[Span]) -> Vec<Screenshot> {
     let mut found: Vec<Screenshot> = own.iter().flat_map(|dir| pictures_in(dir)).collect();
     let shared = shared.iter().flat_map(|dir| pictures_in(dir));
-    found.extend(shared.filter(|shot| was_playing(sessions, shot.taken_at)));
+    found.extend(shared.filter(|shot| is_during(times, shot.taken_at)));
     found.sort_by(|a, b| {
         let newer = b.taken_at.cmp(&a.taken_at);
         newer.then_with(|| a.path.cmp(&b.path))
@@ -97,17 +101,8 @@ mod tests {
         write(&own, "memo.txt", 100);
         write(&shared, "b.PNG", 5_000);
         write(&shared, "c.png", 9_000);
-        let session = Session {
-            id: 1,
-            started_at: 4_000,
-            ended_at: 5_000,
-            seconds: 1_000,
-            manual: false,
-            from_steam: false,
-            memo: String::new(),
-        };
         let missing = store.dir.join("missing");
-        let found = collect(&[own, missing], &[shared], &[session]);
+        let found = collect(&[own, missing], &[shared], &[(4_000, 5_000)]);
         let names = found.iter().map(|shot| shot.path.file_name().unwrap());
         assert_eq!(names.collect::<Vec<_>>(), ["b.PNG", "a.jpg"]);
     }

@@ -8,16 +8,13 @@ use gpui::{
     Subscription, WeakEntity, Window, deferred, div, point, px, size,
 };
 
-use super::board::BoardMini;
 use super::history::History;
-use super::{
-    FLIGHT, GamesPage, confirm_delete, cover, forms, has_extension, play, play_label, set_status,
-    status_mark,
-};
+use super::{GamesPage, confirm_delete, cover, forms, play, play_label, set_status, status_mark};
 use crate::app::Library;
 use crate::domain::{Game, Status, Subject, duration_parts, format_date};
+use crate::ui::board::{BoardMini, Stage};
 use crate::ui::components::layers::{open_menu, show_toast};
-use crate::ui::components::motion::{entrance, figure};
+use crate::ui::components::motion::{FLIGHT, entrance, figure};
 use crate::ui::components::{
     Anchor, Button, ButtonKind, CONTROL_HEIGHT, CardShadows, MenuItem, PAGE_GAP, PAGE_TOP, Rating,
     Scroll, Select, Severity, Toast, h_flex, page, v_flex,
@@ -26,7 +23,7 @@ use crate::ui::details::{DetailLayout, Parts};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::memos::Memos;
 use crate::ui::theme::{TextRamp as _, theme};
-use crate::ui::{page_left, page_margin};
+use crate::ui::{is_picture, page_left, page_margin};
 
 /// 総プレイ時間の大きさ。このページで一番目立たせる。
 const FIGURE: f32 = 44.;
@@ -51,6 +48,7 @@ impl DetailView {
     pub fn new(
         library: Entity<Library>,
         page: WeakEntity<GamesPage>,
+        stage: &Entity<Stage>,
         game_id: i64,
         from: Option<Bounds<Pixels>>,
         window: &mut Window,
@@ -71,11 +69,9 @@ impl DetailView {
         }
         let subscription = cx.observe(&library, |_, _, cx| cx.notify());
         let shadows = CardShadows::default();
-        let memos = cx.new(|cx| {
-            let subject = Subject::Game(game_id);
-            Memos::new(library.clone(), subject, shadows.clone(), window, cx)
-        });
-        let board = cx.new(|cx| BoardMini::new(library.clone(), page.clone(), game_id, cx));
+        let subject = Subject::Game(game_id);
+        let memos = cx.new(|cx| Memos::new(library.clone(), subject, shadows.clone(), window, cx));
+        let board = cx.new(|cx| BoardMini::new(library.clone(), stage, subject, cx));
         let history = cx.new(|cx| History::new(library.clone(), game_id, shadows.clone(), cx));
         DetailView {
             library,
@@ -101,10 +97,7 @@ impl DetailView {
     }
 
     fn on_drop(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
-        let image = paths
-            .paths()
-            .iter()
-            .find(|path| has_extension(path, forms::IMAGE_EXTENSIONS));
+        let image = paths.paths().iter().find(|path| is_picture(path));
         let Some(image) = image.cloned() else {
             let toast = Toast::new(Severity::Info, "カバーにする画像をドロップしてください");
             return show_toast(toast, cx);
@@ -328,18 +321,12 @@ impl Render for DetailView {
         let layout = DetailLayout::fit(window);
         self.history
             .update(cx, |history, _| history.fit(layout.history));
-        // カバーとプレイボタンの横で余る高さは、ボードが使う。
-        let board = div()
-            .flex()
-            .flex_1()
-            .min_h(px(layout.board))
-            .child(self.board.clone());
         let facts = v_flex()
             .flex_1()
             .gap_4()
             .child(self.render_time(&game, cx))
             .child(self.render_state(&game, cx))
-            .child(board);
+            .child(layout.spare(self.board.clone()));
         let parts = Parts {
             summary: self
                 .render_summary(&game, layout.cover, window, cx)
@@ -348,7 +335,7 @@ impl Render for DetailView {
             memos: self.memos.clone().into_any_element(),
             history: self.history.clone().into_any_element(),
         };
-        let content = layout.arrange(parts, &self.shadows, window);
+        let content = layout.arrange(parts, &self.shadows, window, cx);
         v_flex()
             .id("detail-page")
             .size_full()

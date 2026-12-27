@@ -1,4 +1,4 @@
-//! ゲームごとのコルクボード。
+//! ゲームやアニメに1枚ずつある、ボード。
 
 use std::path::PathBuf;
 
@@ -9,7 +9,8 @@ use image::RgbaImage;
 use super::library::Library;
 use crate::data::{pictures, preview, screenshots};
 use crate::domain::{
-    Board, Paper, Pinned, Scrap, Screenshot, Spot, Yarn, link_in, site_of, spread,
+    Board, Paper, Pinned, Scrap, Screenshot, Spot, Subject, Yarn, link_in, play_times, site_of,
+    spread, viewing_times,
 };
 
 /// 貼る画像。
@@ -22,35 +23,35 @@ pub enum PictureSource {
 /// 外したもの。元に戻すときに使う。
 #[derive(Clone)]
 pub struct Unpinned {
-    game_id: i64,
+    subject: Subject,
     item: Pinned,
     yarns: Vec<Yarn>,
 }
 
 impl Library {
-    pub fn board(&self, game_id: i64, cx: &mut Context<Self>) -> Option<Board> {
-        self.read(cx, |store| store.board(game_id))
+    pub fn board(&self, subject: Subject, cx: &mut Context<Self>) -> Option<Board> {
+        self.read(cx, |store| store.board(subject))
     }
 
     fn pin(
         &mut self,
-        game_id: i64,
+        subject: Subject,
         near: Spot,
         scrap: &Scrap,
         cx: &mut Context<Self>,
     ) -> Option<i64> {
         self.edit(cx, |store| {
-            let spot = store.board(game_id)?.free_spot(near);
-            store.pin(game_id, spot, scrap)
+            let spot = store.board(subject)?.free_spot(near);
+            store.pin(subject, spot, scrap)
         })
     }
 
     /// 貼り付けた文字。URLならリンクに、ほかはメモになる。
-    pub fn pin_text(&mut self, game_id: i64, near: Spot, text: &str, cx: &mut Context<Self>) {
+    pub fn pin_text(&mut self, subject: Subject, near: Spot, text: &str, cx: &mut Context<Self>) {
         match link_in(text) {
-            Some(url) => self.pin_link(game_id, near, url, cx),
+            Some(url) => self.pin_link(subject, near, url, cx),
             None => {
-                self.pin_note(game_id, near, text, Paper::default(), cx);
+                self.pin_note(subject, near, text, Paper::default(), cx);
             }
         }
     }
@@ -58,7 +59,7 @@ impl Library {
     /// 貼れたら `true`。
     pub fn pin_note(
         &mut self,
-        game_id: i64,
+        subject: Subject,
         near: Spot,
         text: &str,
         paper: Paper,
@@ -67,18 +68,18 @@ impl Library {
         let text = text.trim().replace("\r\n", "\n");
         !text.is_empty()
             && self
-                .pin(game_id, near, &Scrap::Note { text, paper }, cx)
+                .pin(subject, near, &Scrap::Note { text, paper }, cx)
                 .is_some()
     }
 
     /// 先に貼っておき、題名と絵は、分かったところで付ける。
-    pub fn pin_link(&mut self, game_id: i64, near: Spot, url: String, cx: &mut Context<Self>) {
+    pub fn pin_link(&mut self, subject: Subject, near: Spot, url: String, cx: &mut Context<Self>) {
         let scrap = Scrap::Link {
             title: site_of(&url).to_owned(),
             url: url.clone(),
             picture: None,
         };
-        let Some(id) = self.pin(game_id, near, &scrap, cx) else {
+        let Some(id) = self.pin(subject, near, &scrap, cx) else {
             return;
         };
         let dir = self.store().pictures_dir().to_owned();
@@ -125,7 +126,7 @@ impl Library {
     /// 画像を写し終えたものから順に貼る。
     pub fn pin_pictures(
         &self,
-        game_id: i64,
+        subject: Subject,
         near: Spot,
         sources: Vec<PictureSource>,
         cx: &mut Context<Self>,
@@ -148,7 +149,7 @@ impl Library {
                     };
                     let caption = String::new();
                     let spot = spread(near, ix, count);
-                    library.pin(game_id, spot, &Scrap::Photo { picture, caption }, cx);
+                    library.pin(subject, spot, &Scrap::Photo { picture, caption }, cx);
                 });
                 if pinned.is_err() {
                     break;
@@ -194,14 +195,14 @@ impl Library {
             .is_some()
     }
 
-    pub fn unpin(&mut self, game_id: i64, id: i64, cx: &mut Context<Self>) -> Option<Unpinned> {
-        let board = self.board(game_id, cx)?;
+    pub fn unpin(&mut self, subject: Subject, id: i64, cx: &mut Context<Self>) -> Option<Unpinned> {
+        let board = self.board(subject, cx)?;
         let item = board.item(id)?.clone();
         self.edit(cx, |store| store.unpin(id))?;
         let mut yarns = board.yarns;
         yarns.retain(|yarn| yarn.holds(id));
         Some(Unpinned {
-            game_id,
+            subject,
             item,
             yarns,
         })
@@ -209,11 +210,11 @@ impl Library {
 
     pub fn restore_pinned(&mut self, unpinned: &Unpinned, cx: &mut Context<Self>) {
         let Unpinned {
-            game_id,
+            subject,
             item,
             yarns,
         } = unpinned;
-        self.edit(cx, |store| store.restore_pinned(*game_id, item, yarns));
+        self.edit(cx, |store| store.restore_pinned(*subject, item, yarns));
     }
 
     pub fn tie(&mut self, yarn: Yarn, cx: &mut Context<Self>) {
@@ -224,13 +225,31 @@ impl Library {
         self.edit(cx, |store| store.untie(yarn));
     }
 
-    /// PCに残っている、このゲームのスクリーンショット。
-    pub fn find_screenshots(&self, game_id: i64, cx: &mut Context<Self>) -> Task<Vec<Screenshot>> {
-        let game = self.game(game_id).cloned();
-        let (Some(game), Some(sessions)) = (game, self.sessions(game_id, cx)) else {
+    /// ボードや詳細の見出しに出す、持ち主の名前。
+    pub fn title_of(&self, subject: Subject) -> Option<&str> {
+        match subject {
+            Subject::Game(id) => self.game(id).map(|game| game.title.as_str()),
+            Subject::Anime(id) => self.find_anime(id).map(|anime| anime.title.as_str()),
+        }
+    }
+
+    /// PCに残っている、このゲームやアニメのスクリーンショット。
+    pub fn find_screenshots(
+        &self,
+        subject: Subject,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<Screenshot>> {
+        let (game, times) = match subject {
+            Subject::Game(id) => (
+                self.game(id).cloned(),
+                self.sessions(id, cx).map(play_times),
+            ),
+            Subject::Anime(id) => (None, self.viewings(id, cx).map(viewing_times)),
+        };
+        let Some(times) = times else {
             return Task::ready(Vec::new());
         };
-        cx.background_spawn(async move { screenshots::find(&game, &sessions) })
+        cx.background_spawn(async move { screenshots::find(game.as_ref(), &times) })
     }
 }
 

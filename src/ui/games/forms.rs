@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use chrono::NaiveDate;
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
@@ -16,11 +16,8 @@ use crate::domain::{
 };
 use crate::ui::components::layers::open_dialog;
 use crate::ui::components::tooltip;
-use crate::ui::components::{Button, Form, TextInput, date_button, h_flex, v_flex};
-use crate::ui::icon::{Icon, icon};
-use crate::ui::theme::{TextRamp as _, theme};
-
-pub(super) const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+use crate::ui::components::{Button, Form, TextInput, date_button, field, h_flex, v_flex};
+use crate::ui::icon::Icon;
 
 /// 直すべき入力欄へ移り、出すべきメッセージを返す。`None` なら、閉じてよい。
 pub(super) fn focus_wrong_field<F>(
@@ -48,22 +45,6 @@ fn text_input(
 ) -> Entity<TextInput> {
     let value = value.into();
     cx.new(|cx| TextInput::new(id, label, window, cx).initial_text(value))
-}
-
-pub(super) fn field(glyph: Icon, label: &'static str, control: impl IntoElement, cx: &App) -> Div {
-    let color = theme(cx).text_secondary;
-    v_flex()
-        .gap(px(6.))
-        .child(
-            h_flex()
-                .gap(px(6.))
-                .caption()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(color)
-                .child(icon(glyph, 14.).text_color(color))
-                .child(label),
-        )
-        .child(control)
 }
 
 // ---- ゲームの追加・編集 ----

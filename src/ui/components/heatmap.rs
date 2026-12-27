@@ -271,7 +271,7 @@ impl HeatMap {
         let theme = theme(cx);
         STRENGTH.map(|strength| match strength {
             0. => theme.control,
-            strength => theme.accent.opacity(strength),
+            strength => theme.mark.opacity(strength),
         })
     }
 
@@ -315,6 +315,7 @@ impl HeatMap {
         let colors = HeatMap::colors(cx);
         let card = theme.card;
         let shade = theme.shade();
+        let marked = theme.scans().then_some((theme.accent, theme.mark));
         let spring = pop_spring(cx);
         let gap = (layout.pitch * 0.18).round().max(2.);
         let radius = px((theme.radius.small * 0.5).min(layout.pitch * 0.25));
@@ -375,6 +376,18 @@ impl HeatMap {
                 }
                 floating.sort_by(|a, b| a.0.total_cmp(&b.0));
                 for (height, tile, color) in floating {
+                    // 弾まないスタイルでは、ふくらませずに、選んだ色と枠で示す。
+                    if let Some((accent, ink)) = marked {
+                        let frame = tile.dilate(px(2. * height.clamp(0., 1.)));
+                        let mut face = fill(
+                            frame,
+                            card.blend(color)
+                                .blend(accent.opacity((height * 1.6).clamp(0., 1.))),
+                        );
+                        face = face.border_widths(px(2.)).border_color(ink);
+                        window.paint_quad(face);
+                        continue;
+                    }
                     let tile = tile.dilate(px(side * 0.32 * height));
                     let radius = radius * (1. + 0.6 * height.max(0.));
                     window.paint_drop_shadows(tile, radius.into(), &shade.at(10. * height.max(0.)));

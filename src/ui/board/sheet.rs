@@ -15,6 +15,7 @@ use image::{DynamicImage, ImageFormat};
 
 use super::camera::Extent;
 use crate::domain::{Paper, Picture, Pinned, Scrap, Spot, site_of, youtube_id};
+use crate::ui::theme::BoardLook;
 
 /// 紙の上の端から、ピンまで。
 const PIN_INSET: f32 = 11.;
@@ -24,6 +25,10 @@ const LEAN: f32 = 3.2;
 const HAND: &str = "'UD Digi Kyokasho NK','UD デジタル 教科書体 NK','Yu Gothic UI','Meiryo'";
 const PRINT: &str = "'Noto Sans JP','Yu Gothic UI','Meiryo'";
 const INK: &str = "#33302b";
+/// 札の文字と帯の色。
+const PANEL_INK: &str = "#141618";
+/// 札の上の帯の太さ。ピンがこの中に収まる。
+const BAND: f32 = 22.;
 
 /// 紙の上に、決まった大きさで並べたもの。ピンの場所には関係しない。
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +38,7 @@ pub struct Sheet {
     /// 度。
     lean: f32,
     face: Face,
+    look: BoardLook,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,7 +70,7 @@ const NOTE_TOP: f32 = 30.;
 const WRITING: (f32, f32) = (16., 22.);
 
 impl Sheet {
-    pub fn of(item: &Pinned) -> Sheet {
+    pub fn of(item: &Pinned, look: BoardLook) -> Sheet {
         let (width, height, face) = match &item.scrap {
             Scrap::Photo { picture, caption } => {
                 let (width, inset) = PHOTO;
@@ -80,7 +86,8 @@ impl Sheet {
                     height: picture_height,
                     caption,
                 };
-                (width, inset + picture_height + foot, face)
+                let top = photo_top(look);
+                (width, top + picture_height + foot, face)
             }
             Scrap::Link {
                 url,
@@ -121,8 +128,12 @@ impl Sheet {
         Sheet {
             width,
             height,
-            lean: lean(item.id),
+            lean: match look {
+                BoardLook::Paper => lean(item.id),
+                BoardLook::Panel => 0.,
+            },
             face,
+            look,
         }
     }
 
@@ -202,21 +213,44 @@ impl Sheet {
             Face::Link { .. } => "#f3f0e6",
             Face::Note { paper, .. } => paper_color(*paper),
         };
+        let panel = self.look == BoardLook::Panel;
+        let radius = if panel { 4. } else { 1.5 };
         let sheet = |fill: &str| {
-            format!("<rect width='{paper_width}' height='{paper_height}' rx='1.5' fill='{fill}'/>")
+            format!(
+                "<rect width='{paper_width}' height='{paper_height}' rx='{radius}' fill='{fill}'/>"
+            )
         };
-        svg += &sheet(fill);
-        svg += &sheet("url(#paper)");
+        match panel {
+            // 白い札。上の帯の色で、何の札かが分かる。
+            true => {
+                let band = match &self.face {
+                    Face::Photo { .. } | Face::Link { .. } => PANEL_INK,
+                    Face::Note { .. } => fill,
+                };
+                let _ = write!(
+                    svg,
+                    "{}<path d='M0 {BAND}V{radius}Q0 0 {radius} 0H{}Q{paper_width} 0 {paper_width} \
+                     {radius}V{BAND}Z' fill='{band}'/>",
+                    sheet("#f6f7f7"),
+                    paper_width - radius,
+                );
+            }
+            false => {
+                svg += &sheet(fill);
+                svg += &sheet("url(#paper)");
+            }
+        }
         match &self.face {
             Face::Photo {
                 height, caption, ..
             } => {
                 let inset = PHOTO.1;
-                self.push_picture(&mut svg, picture, (inset, inset), *height);
-                let first = inset + height + CAPTION.1 - 1.;
+                let top = photo_top(self.look);
+                self.push_picture(&mut svg, picture, (inset, top), *height);
+                let first = top + height + CAPTION.1 - 1.;
                 for (ix, line) in caption.iter().enumerate() {
                     let at = (paper_width / 2., first + ix as f32 * CAPTION.1);
-                    push_text(&mut svg, line, at, CAPTION.0, Pen::Caption);
+                    push_text(&mut svg, line, at, CAPTION.0, Pen::Caption, self.look);
                 }
             }
             Face::Link {
@@ -236,15 +270,20 @@ impl Sheet {
                 }
                 for (ix, line) in title.iter().enumerate() {
                     let at = (inset + 2., top + ix as f32 * TITLE.1 + 13.);
-                    push_text(&mut svg, line, at, TITLE.0, Pen::Title);
+                    push_text(&mut svg, line, at, TITLE.0, Pen::Title, self.look);
                 }
                 let foot = top + title.len() as f32 * TITLE.1 + 14.;
-                push_text(&mut svg, site, (inset + 2., foot), 11., Pen::Site);
+                let at = (inset + 2., foot);
+                push_text(&mut svg, site, at, 11., Pen::Site, self.look);
             }
             Face::Note { text, .. } => {
                 for (ix, line) in text.iter().enumerate() {
                     let at = (NOTE.1, NOTE_TOP + ix as f32 * WRITING.1 + 15.);
-                    push_text(&mut svg, line, at, WRITING.0, Pen::Hand);
+                    push_text(&mut svg, line, at, WRITING.0, Pen::Hand, self.look);
+                }
+                if panel {
+                    svg += "</g></svg>";
+                    return svg;
                 }
                 // 右下の角が、少しめくれている。
                 let (x, y) = (paper_width, paper_height);
@@ -271,11 +310,14 @@ impl Sheet {
         let (x, y) = at;
         let width = self.width - x * 2.;
         let place = format!("x='{x}' y='{y}' width='{width}' height='{height}'");
+        let gloss = match self.look {
+            BoardLook::Paper => format!("<rect {place} fill='url(#gloss)'/>"),
+            BoardLook::Panel => String::new(),
+        };
         let _ = match picture {
             Some(picture) => write!(
                 svg,
-                "<image {place} preserveAspectRatio='none' xlink:href='{picture}'/>\
-                 <rect {place} fill='url(#gloss)'/>"
+                "<image {place} preserveAspectRatio='none' xlink:href='{picture}'/>{gloss}"
             ),
             // 画像のファイルが消えていても、紙は残す。
             None => write!(svg, "<rect {place} fill='#cfcabd'/>"),
@@ -293,6 +335,14 @@ pub struct Canvas {
     pub width: f32,
     pub height: f32,
     pub pin: (f32, f32),
+}
+
+/// 写真の上の端。
+fn photo_top(look: BoardLook) -> f32 {
+    match look {
+        BoardLook::Paper => PHOTO.1,
+        BoardLook::Panel => BAND + 6.,
+    }
 }
 
 /// 貼るたびに違い、同じ紙ではいつも同じ傾き。
@@ -323,17 +373,21 @@ enum Pen {
     Site,
 }
 
-fn push_text(svg: &mut String, text: &str, at: (f32, f32), size: f32, pen: Pen) {
+fn push_text(svg: &mut String, text: &str, at: (f32, f32), size: f32, pen: Pen, look: BoardLook) {
     let (font, more) = match pen {
         Pen::Hand => (HAND, ""),
         Pen::Caption => (HAND, " text-anchor='middle'"),
         Pen::Title => (PRINT, " font-weight='700'"),
         Pen::Site => (PRINT, " fill-opacity='.62'"),
     };
+    let (font, ink) = match look {
+        BoardLook::Paper => (font, INK),
+        BoardLook::Panel => (PRINT, PANEL_INK),
+    };
     let _ = write!(
         svg,
         "<text xml:space='preserve' x='{}' y='{}' font-size='{size}' font-family=\"{font}\" \
-         fill='{INK}'{more}>{}</text>",
+         fill='{ink}'{more}>{}</text>",
         at.0,
         at.1,
         escape(text)
@@ -544,14 +598,12 @@ mod tests {
     use super::*;
 
     fn note(id: i64, text: &str) -> Sheet {
-        Sheet::of(&Pinned {
-            id,
-            spot: Spot::default(),
-            scrap: Scrap::Note {
-                text: text.into(),
-                paper: Paper::Yellow,
-            },
-        })
+        let scrap = Scrap::Note {
+            text: text.into(),
+            paper: Paper::Yellow,
+        };
+        let spot = Spot::default();
+        Sheet::of(&Pinned { id, spot, scrap }, BoardLook::Paper)
     }
 
     #[test]
@@ -593,7 +645,13 @@ mod tests {
         }
         let odd = note(1, "<b> & \"x\" ' \u{7} ]]> 🐧");
         let renderer = SvgRenderer::new(Arc::new(()));
-        let drawn = draw(&odd, 0.5, &renderer).unwrap();
-        assert!(drawn.size(0).width > DevicePixels(80));
+        let panel = Sheet {
+            look: BoardLook::Panel,
+            ..odd.clone()
+        };
+        for sheet in [odd, panel] {
+            let drawn = draw(&sheet, 0.5, &renderer).unwrap();
+            assert!(drawn.size(0).width > DevicePixels(80));
+        }
     }
 }

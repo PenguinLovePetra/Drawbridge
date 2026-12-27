@@ -1,5 +1,6 @@
 mod activity;
 mod anime;
+mod board;
 mod components;
 mod details;
 mod effects;
@@ -14,6 +15,8 @@ mod theme;
 
 pub use icon::Assets;
 pub use shell::{AppView, ErrorView};
+
+use std::path::Path;
 
 use gpui::{App, Window, px};
 
@@ -54,4 +57,17 @@ fn page_margin(window: &Window) -> f32 {
 /// ページの左端の位置。サイドバーの幅でもある。
 fn page_left(window: &Window) -> f32 {
     if compact(window) { 64. } else { 208. }
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().is_some_and(|extension| {
+        extensions
+            .iter()
+            .any(|name| extension.eq_ignore_ascii_case(name))
+    })
+}
+
+/// カバーやボードに使える画像のファイルか。
+fn is_picture(path: &Path) -> bool {
+    has_extension(path, &["jpg", "jpeg", "png", "webp", "bmp", "gif"])
 }

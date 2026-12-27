@@ -316,7 +316,7 @@ impl Render for Menu {
             .overflow_y_scroll()
             .track_scroll(self.scroll.handle())
             .py(px(6.))
-            .child(Glider::new("highlight", target, theme(cx).control))
+            .child(Glider::new("highlight", target, theme(cx).control).barred())
             .children(
                 self.items
                     .iter()

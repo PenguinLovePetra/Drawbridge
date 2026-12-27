@@ -2,10 +2,14 @@
 #
 # 新しいスタイルを加えるには、このファイルを写して書き換え、src/ui/theme/definition.rs の STYLE_FILES に足す。
 # 色は最後の [[palette]] に並べる。ほかのスタイルとは組み合わせないので、このスタイルでの見た目だけを考えればよい。
-# どちらも、設定のドロップダウンにそのまま並ぶ。書き間違いや足りない項目、読みにくい色は、`cargo test` で見つかる。
+# 1つだけなら「Windowsに合わせる」は出ない。どちらも、設定のドロップダウンにそのまま並ぶ。書き間違いや足りない項目、読みにくい色は、`cargo test` で見つかる。
 
 key = "soft"                # 公開後は変えない
 name = "デフォルト"
+
+icons = "regular"           # アイコンの描き方。regular（線） / filled（塗り）
+buttons = "plain"           # 大事なボタンの形。plain / badge（二重の輪郭と、右端の丸いアイコン）
+board = "paper"             # ボードの見た目。paper（点の地、紙、紐） / panel（方眼の地、札、線）
 
 [font]
 # 先に書いたものから、PCに入っている最初のフォントを使う。
@@ -15,7 +19,8 @@ display = ["Noto Sans JP", "Yu Gothic UI"]
 
 [radius]
 small = 7                   # チェックの四角など
-control = 10                # ボタン、入力欄、一覧の行
+control = 10                # 入力欄、一覧の行
+button = 10
 card = 18
 flyout = 16                 # メニュー
 dialog = 22
@@ -24,9 +29,7 @@ pill = 999                  # 検索欄、棒、点。大きな数なら半円�
 
 [surface]
 shadow = 1.0                # 影の濃さ。0で影なし
-corners = "plain"           # カードの角の飾り。plain / brackets
-backdrop = "plain"          # ページの地の模様。plain / grid
-heading_mark = false        # ページの見出しの前に、印を置く
+trim = "plain"              # 地、見出し、カードの飾り。plain / survey（方眼、等高線、目印）
 
 [indicator]                 # サイドバーで、選ばれている項目を示す縦の線
 width = 4
@@ -34,6 +37,7 @@ length = 0.52               # 項目の高さに対する割合
 rounded = true
 
 [motion]
+kind = "spring"             # spring（弾んで浮き上がる） / scan（端から走査するように現れる）
 speed = 1.0                 # 大きいほど素早い
 bounce = 1.0                # 大きいほど弾む
 
@@ -52,7 +56,7 @@ accent = "#1b69f0"
 accent_hover = "#0f5ce0"
 accent_text = "#1457d2"     # ページやカードの上に、文字として置くアクセントカラー
 # このほか、accent_ink（アクセントカラーの上の文字）などを指定できる。
-# 書かなければ、明るいか暗いかに合わせて決まる。一覧は definition.rs の Palette にある。
+# 書かなければ、明るいか暗いかに合わせて決まる。サイドバーやボードの地も、同じように変えられる。一覧は definition.rs の Palette にある。
 
 [[palette]]                 # Airbnbのピンクと、そのサイトの無彩色のグレー
 key = "light-red"

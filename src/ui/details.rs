@@ -1,6 +1,9 @@
 //! 1つの項目の詳細で使う、カードの並べ方。ウィンドウの幅に合わせて組み替える。
 
-use gpui::{AnimationElement, AnyElement, Div, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{
+    AnimationElement, AnyElement, App, Div, IntoElement, ParentElement as _, Styled as _, Window,
+    div, px,
+};
 
 use super::components::motion::rise;
 use super::components::{CardShadows, v_flex};
@@ -34,7 +37,7 @@ pub struct DetailLayout {
     /// 状態とメモの列。
     facts: f32,
     /// ボードの見本の、最小の高さ。
-    pub board: f32,
+    board: f32,
     /// 履歴のカードの幅。
     pub history: f32,
 }
@@ -68,7 +71,12 @@ impl DetailLayout {
         }
     }
 
-    pub fn arrange(&self, parts: Parts, shadows: &CardShadows, window: &Window) -> Div {
+    /// カバーとボタンの横で余る高さを、ボードの見本が使う。
+    pub fn spare(&self, board: impl IntoElement) -> Div {
+        div().flex().flex_1().min_h(px(self.board)).child(board)
+    }
+
+    pub fn arrange(&self, parts: Parts, shadows: &CardShadows, window: &Window, cx: &App) -> Div {
         let Parts {
             summary,
             facts,
@@ -80,9 +88,9 @@ impl DetailLayout {
             _ => v_flex().flex_1(),
         };
         // カードは、上から順に少しずつ遅れて浮き上がる。
-        let facts = rise(state.child(facts), "facts-in", 60);
-        let memos = rise(div().flex().flex_1().child(memos), "memos-in", 100);
-        let history = rise(div().flex().flex_1().child(history), "history-in", 140);
+        let facts = rise(state.child(facts), "facts-in", 60, cx);
+        let memos = rise(div().flex().flex_1().child(memos), "memos-in", 100, cx);
+        let history = rise(div().flex().flex_1().child(history), "history-in", 140, cx);
         let cards = v_flex().flex_1().min_w_0().gap(px(CARD_GAP));
         let row = || div().flex().gap(px(COLUMN_GAP));
         let line = |card: AnimationElement<Div>| div().flex().child(card);

@@ -33,7 +33,7 @@ impl GamesPage {
                     let element = self.render_tile(game, tile, running, cursor == Some(ix), cx);
                     let element = div().child(element);
                     let element = self.slide(element, game.id, tile.place(ix), cx);
-                    Some(self.wave.apply(element, game.id, ix))
+                    Some(self.wave.apply(element, game.id, ix, cx))
                 }))
                 .into_any_element()
         })

@@ -2,15 +2,12 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    App, Bounds, BoxShadow, Pixels, Point, RenderImage, Window, black, fill, point, px, size,
-    transparent_black,
-};
+use gpui::{Bounds, BoxShadow, Pixels, Point, RenderImage, Window, black, point, px, size};
 
 use super::camera::Extent;
 use super::sheet::Sheet;
 use crate::domain::{Board, Pinned, Spot, Yarn};
-use crate::ui::theme::theme;
+use crate::ui::theme::BoardLook;
 
 pub struct Piece {
     pub pinned: Pinned,
@@ -28,22 +25,37 @@ impl Piece {
     }
 }
 
-#[derive(Default)]
 pub struct Wall {
+    look: BoardLook,
     /// 奥にあるものから順に並ぶ。
     pub pieces: Vec<Piece>,
     pub yarns: Vec<Yarn>,
 }
 
 impl Wall {
-    pub fn new(board: Board) -> Wall {
+    pub fn new(board: Board, look: BoardLook) -> Wall {
         let pieces = board.items.into_iter().map(|pinned| Piece {
-            sheet: Sheet::of(&pinned),
+            sheet: Sheet::of(&pinned, look),
             pinned,
         });
         Wall {
+            look,
             pieces: pieces.collect(),
             yarns: board.yarns,
+        }
+    }
+
+    pub fn look(&self) -> BoardLook {
+        self.look
+    }
+
+    /// スタイルが変わっていたら、紙を作り直す。
+    pub fn dress(&mut self, look: BoardLook) {
+        if self.look != look {
+            self.look = look;
+            for piece in &mut self.pieces {
+                piece.sheet = Sheet::of(&piece.pinned, look);
+            }
         }
     }
 
@@ -108,8 +120,8 @@ pub fn paint_sheet(
         paper,
         px(2. * zoom).into(),
         &[
-            shadow(2., 4., 0.3),
-            shadow(6. + 16. * lift, 13. + 22. * lift, 0.32),
+            shadow(2., 4., 0.2),
+            shadow(6. + 16. * lift, 13. + 22. * lift, 0.24),
         ],
     );
     let canvas = sheet.canvas();
@@ -119,26 +131,4 @@ pub fn paint_sheet(
     );
     // 失敗するのは描画の仕組みが画像を受け取れないときだけで、影だけが残る。
     let _ = window.paint_image(bounds, bounds, px(0.).into(), image, 0, false);
-}
-
-/// 額縁。コルクの四角い角を、丸い角の下に隠す。
-pub fn paint_frame(area: Bounds<Pixels>, width: f32, radius: f32, window: &mut Window, cx: &App) {
-    let theme = theme(cx);
-    let inner = area.dilate(px(-width));
-    let inset = |down: f32, blur: f32, ink: f32| {
-        BoxShadow::new(px(0.), px(down), black().opacity(ink))
-            .blur_radius(px(blur))
-            .inset()
-    };
-    let inner_radius = px((radius - width).max(2.));
-    window.paint_inset_shadows(
-        inner,
-        inner_radius.into(),
-        &[inset(1., 3., 0.4), inset(4., 14., 0.3)],
-    );
-    let mut frame = fill(area, transparent_black())
-        .corner_radii(px(radius))
-        .border_widths(px(width));
-    frame.border_color = theme.card;
-    window.paint_quad(frame);
 }

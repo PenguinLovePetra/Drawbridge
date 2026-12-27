@@ -124,7 +124,7 @@ pub fn segmented(
         let ring = theme.focus_ring();
         let hover = theme.text;
         let color = match active {
-            true => theme.text,
+            true => theme.thumb_text,
             false => theme.text_secondary,
         };
         h_flex()
@@ -140,23 +140,23 @@ pub fn segmented(
             .px_3()
             .gap(px(6.))
             .justify_center()
-            .rounded(px(theme.radius.control))
+            .rounded(px(theme.radius.button))
             .whitespace_nowrap()
             // 太さを変えると幅が変わってしまうので、選ばれていなくても同じ太さにする。
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
-            .hover(move |style| style.text_color(hover))
+            .when(!active, |this| {
+                this.hover(move |style| style.text_color(hover))
+            })
             .focus_visible(move |style| style.shadow(ring))
             .on_click(move |_, window, cx| on_select(ix, window, cx))
             .when(active, |this| this.child(thumb.marker()))
             .children(item.icon.map(|glyph| icon(glyph, 16.).text_color(color)))
             .child(item.label)
-            .children(item.count.map(|count| {
-                div()
-                    .caption()
-                    .text_color(theme.text_secondary)
-                    .child(count.to_string())
-            }))
+            .children(
+                item.count
+                    .map(|count| div().caption().text_color(color).child(count.to_string())),
+            )
     });
     let items: Vec<_> = items.collect();
     h_flex()
@@ -165,9 +165,13 @@ pub fn segmented(
         .relative()
         .flex_shrink_0()
         .p(px(INSET))
-        .rounded(px(theme.radius.control + INSET))
+        .rounded(px(theme.radius.button + INSET))
         .bg(theme.track)
-        .child(Glider::new((id, usize::MAX), Some(thumb.clone()), theme.thumb).raised())
+        .child(
+            Glider::new((id, usize::MAX), Some(thumb.clone()), theme.thumb)
+                .rounded(theme.radius.button)
+                .raised(),
+        )
         .children(items)
 }
 
@@ -178,11 +182,21 @@ pub fn setting_row(
     control: impl IntoElement,
     cx: &App,
 ) -> Div {
+    let theme = theme(cx);
     h_flex()
         .gap_4()
-        .h(px(60.))
-        .px_5()
-        .child(icon(glyph, 20.).text_color(theme(cx).text_secondary))
+        .map(|this| match theme.is_survey() {
+            // 1行ずつ、間をあけた帯にする。高さの合計は変わらない。
+            true => this
+                .h(px(56.))
+                .my(px(2.))
+                .mx_3()
+                .px_4()
+                .rounded(px(theme.radius.control))
+                .bg(theme.track),
+            false => this.h(px(60.)).px_5(),
+        })
+        .child(icon(glyph, 20.).text_color(theme.text_secondary))
         .child(div().flex_1().child(label.into()))
         .child(control)
 }

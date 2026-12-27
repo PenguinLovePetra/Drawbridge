@@ -1134,7 +1134,7 @@ impl Render for TextInput {
             true => "TextInput multiline",
             false => "TextInput",
         };
-        let hover = theme.control_hover;
+        let hover = theme.button_hover;
         h_flex()
             .id(self.id)
             .test_id(self.id)
@@ -1161,11 +1161,14 @@ impl Render for TextInput {
             .px(px(12.))
             .when(self.multiline, |this| this.py(px(8.)))
             .rounded(px(theme.radius.control))
+            .when(theme.has_badges(), |this| {
+                this.border_1().border_color(theme.stroke)
+            })
             .body()
             .text_color(theme.text)
             .map(|this| match focused {
                 true => this.bg(theme.card).shadow(theme.focus_ring()),
-                false => this.bg(theme.control).hover(move |style| style.bg(hover)),
+                false => this.bg(theme.button).hover(move |style| style.bg(hover)),
             })
             .children(
                 self.icon

@@ -185,7 +185,7 @@ impl Render for Palette {
                             .overflow_y_scroll()
                             .track_scroll(self.scroll.handle())
                             .relative()
-                            .child(Glider::new("highlight", target, theme.control))
+                            .child(Glider::new("highlight", target, theme.control).barred())
                             .children(rows)
                             .child(self.scroll.driver()),
                     )

@@ -23,6 +23,9 @@ pub const SYSTEM: &str = "system";
 pub struct Style {
     pub key: String,
     pub name: String,
+    pub icons: Icons,
+    pub buttons: Buttons,
+    pub board: BoardLook,
     pub font: Fonts,
     pub radius: Radius,
     pub surface: Surface,
@@ -30,6 +33,34 @@ pub struct Style {
     pub motion: Motion,
     #[serde(rename = "palette")]
     pub palettes: Vec<Palette>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Icons {
+    /// 線で描く。
+    Regular,
+    /// 塗りつぶす。
+    Filled,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Buttons {
+    /// 名前の前にアイコンを置く。
+    Plain,
+    /// 大事なボタンは二重の輪郭で囲み、右端の丸にアイコンを入れる。
+    Badge,
+}
+
+/// ボードの地と、貼るもの、結ぶものの見た目。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardLook {
+    /// 点の並ぶ地に、傾いた紙を画びょうで留め、たるんだ紐で結ぶ。
+    Paper,
+    /// 測量図の地に、まっすぐな札を置き、線でつなぐ。
+    Panel,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +75,7 @@ pub struct Fonts {
 pub struct Radius {
     pub small: f32,
     pub control: f32,
+    pub button: f32,
     pub card: f32,
     pub flyout: f32,
     pub dialog: f32,
@@ -55,23 +87,16 @@ pub struct Radius {
 #[serde(deny_unknown_fields)]
 pub struct Surface {
     pub shadow: f32,
-    pub corners: Corners,
-    pub backdrop: Backdrop,
-    pub heading_mark: bool,
+    pub trim: Trim,
 }
 
+/// 地、見出し、カードの飾り。
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Corners {
+pub enum Trim {
     Plain,
-    Brackets,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Backdrop {
-    Plain,
-    Grid,
+    /// 測量図のような、方眼と等高線と目印。
+    Survey,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -85,8 +110,18 @@ pub struct Indicator {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Motion {
+    pub kind: MotionKind,
     pub speed: f32,
     pub bounce: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionKind {
+    /// ばねのように弾み、浮き上がる。
+    Spring,
+    /// 弾まずに、端から走査するように現れる。
+    Scan,
 }
 
 /// スタイルの中の、配色1つ分。`Option` の色は、書かなければ明るいか暗いかに合わせて決まる。
@@ -120,6 +155,17 @@ pub struct Palette {
     pub success: Option<Rgba>,
     pub critical: Option<Rgba>,
     pub star: Option<Rgba>,
+    /// ふつうのボタンと入力欄の面。書かなければ、`ink` を薄く重ねる。
+    pub button: Option<Rgba>,
+    /// 切り替えの中を滑るつまみと、その上の文字。
+    pub thumb: Option<Rgba>,
+    pub thumb_text: Option<Rgba>,
+    /// サイドバー。書かなければ、カードと同じ色になる。
+    pub rail: Option<Rgba>,
+    pub rail_text: Option<Rgba>,
+    pub rail_text_secondary: Option<Rgba>,
+    /// ボードの地。
+    pub board: Option<Rgba>,
 }
 
 /// 中身は実行ファイルに埋め込まれていて、`cargo test` でも必ず読むので、実行中には失敗しない。
@@ -140,11 +186,21 @@ pub fn style(key: &str) -> &'static Style {
 
 impl Style {
     /// 選んでいる配色の `key` と、その中身。このスタイルにない値は「Windowsに合わせる」として扱う。
+    /// 配色が1つしかなければ、合わせようがないので、いつもそれになる。
     pub fn palette(&'static self, key: &str, dark: bool) -> (&'static str, &'static Palette) {
-        match self.palettes.iter().find(|palette| palette.key == key) {
+        let chosen = match self.palettes.as_slice() {
+            [only] => Some(only),
+            palettes => palettes.iter().find(|palette| palette.key == key),
+        };
+        match chosen {
             Some(palette) => (&palette.key, palette),
             None => (SYSTEM, self.automatic(dark)),
         }
+    }
+
+    /// 「Windowsに合わせる」を選べるか。
+    pub fn follows_system(&self) -> bool {
+        self.palettes.len() > 1
     }
 
     /// Windowsがライトかダークかに合わせた配色。片方しかないスタイルでは、いつもそれを使う。
@@ -168,9 +224,12 @@ mod tests {
                 let (key, chosen) = found.palette(&color.key, true);
                 assert!(std::ptr::eq(chosen, color), "{key} が重なっている");
             }
-            for dark in [true, false] {
-                assert_eq!(found.palette("消えた配色", dark).0, SYSTEM);
-                assert_eq!(found.palette(SYSTEM, dark).1.dark, dark, "{}", found.name);
+            for (dark, key) in [(true, "消えた配色"), (false, SYSTEM)] {
+                let (chosen, palette) = found.palette(key, dark);
+                match found.follows_system() {
+                    true => assert_eq!((chosen, palette.dark), (SYSTEM, dark), "{}", found.name),
+                    false => assert_eq!(chosen, found.palettes[0].key),
+                }
             }
         }
         assert_eq!(style("消えたスタイル").key, styles()[0].key);
@@ -182,5 +241,7 @@ mod tests {
         ] {
             assert_eq!(style(key).palette(color, true).0, color);
         }
+        // なくした配色を選んでいた人にも、残っている配色を見せる。
+        assert_eq!(style("signal").palette("dark", true).0, "yellow");
     }
 }

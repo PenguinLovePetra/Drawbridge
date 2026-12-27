@@ -1,6 +1,5 @@
 //! ゲームのページ。一覧、絞り込み、並べ替え、詳細、ボードを1つにまとめる。
 
-mod board;
 mod detail;
 mod forms;
 mod grid;
@@ -15,7 +14,6 @@ pub use riot_form::open_riot_form;
 pub use steam_import::open_steam_import;
 
 use std::ops::Range;
-use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -27,11 +25,11 @@ use gpui::{
     UniformListScrollHandle, Window, deferred, div, point, px, rgb, size, uniform_list,
 };
 
-use super::PAGE_MARGIN;
 use super::activity::{ActivityView, Shelf};
+use super::board::Stage;
 use super::components;
 use super::components::layers::{confirm, open_menu, show_toast};
-use super::components::motion::{entrance, rise};
+use super::components::motion::{FLIGHT, entrance, rise};
 use super::components::{
     Anchor, Button, ButtonKind, LIST_TOP, Mark, MenuItem, PAGE_TOP, Peek, Scroll, Select, Severity,
     Summary, TILE_PADDING, Tile, Toast, card, h_flex, page_header, scrollbar, surface, title_menu,
@@ -39,16 +37,14 @@ use super::components::{
 };
 use super::icon::{Icon, icon};
 use super::theme::{TextRamp as _, theme};
+use super::{PAGE_MARGIN, has_extension};
 use crate::app::Library;
 use crate::domain::{
     Game, ListView, SortKey, Status, Subject, format_date, format_duration, visible_games,
 };
-use board::BoardView;
 use detail::DetailView;
 use reorder::{Dragged, Reorder};
 
-/// カバーが、一覧と詳細の間を飛ぶ時間（ミリ秒）。
-const FLIGHT: u64 = 480;
 /// 一覧が順に浮き上がるとき、隣の項目とのずれ（ミリ秒）と、ずらす項目の数。
 const WAVE_STEP: u64 = 16;
 const WAVE_LIMIT: usize = 24;
@@ -68,13 +64,13 @@ impl Wave {
         }
     }
 
-    fn apply(&self, element: Div, id: i64, ix: usize) -> AnyElement {
+    fn apply(&self, element: Div, id: i64, ix: usize, cx: &App) -> AnyElement {
         if Instant::now() > self.until {
             return element.into_any_element();
         }
         let delay = ix.min(WAVE_LIMIT) as u64 * WAVE_STEP;
         let id = SharedString::from(format!("wave-{}-{id}", self.number));
-        rise(element, id, delay).into_any_element()
+        rise(element, id, delay, cx).into_any_element()
     }
 }
 
@@ -95,7 +91,7 @@ pub struct GamesPage {
     mode: ListView,
     detail: Option<Entity<DetailView>>,
     /// 詳細の上に広げたボード。
-    board: Option<Entity<BoardView>>,
+    stage: Entity<Stage>,
     /// 日ごとの記録。ここからゲームの詳細を開いたら、戻る先になる。
     activity: Option<Entity<ActivityView>>,
     landing: Option<Landing>,
@@ -125,17 +121,20 @@ pub struct GamesPage {
 
 impl GamesPage {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(&library, |this, library, cx| {
+        let stage = cx.new(|_| Stage::new(library.clone()));
+        let changed = cx.observe(&library, |this, library, cx| {
             let exists = |id| library.read(cx).game(id).is_some();
             if this
                 .detail
                 .as_ref()
                 .is_some_and(|detail| !exists(detail.read(cx).game_id()))
             {
-                (this.detail, this.board) = (None, None);
+                this.detail = None;
+                this.stage.update(cx, Stage::clear);
             }
             cx.notify();
-        })];
+        });
+        let subscriptions = vec![changed, cx.observe(&stage, |_, _, cx| cx.notify())];
         let settings = library.read(cx).settings();
         let (sort, reversed, mode) = (settings.sort, settings.reversed, settings.view);
         let list = UniformListScrollHandle::new();
@@ -146,7 +145,7 @@ impl GamesPage {
             reversed,
             mode,
             detail: None,
-            board: None,
+            stage,
             activity: None,
             landing: None,
             landings: 0,
@@ -176,10 +175,11 @@ impl GamesPage {
     ) {
         self.hovered = None;
         self.peek.close();
-        (self.landing, self.board) = (None, None);
-        let library = self.library.clone();
-        let page = cx.weak_entity();
-        self.detail = Some(cx.new(|cx| DetailView::new(library, page, id, from, window, cx)));
+        self.landing = None;
+        self.stage.update(cx, Stage::clear);
+        let (library, page, stage) = (self.library.clone(), cx.weak_entity(), &self.stage);
+        let detail = cx.new(|cx| DetailView::new(library, page, stage, id, from, window, cx));
+        self.detail = Some(detail);
         cx.notify();
     }
 
@@ -188,33 +188,7 @@ impl GamesPage {
         self.detail.as_ref().map(|detail| detail.read(cx).game_id())
     }
 
-    /// `home` は、詳細にある小さな見本の場所。そこから広がり、閉じるとそこへ戻る。
-    fn open_board(&mut self, id: i64, home: Anchor, window: &mut Window, cx: &mut Context<Self>) {
-        let (library, page) = (self.library.clone(), cx.weak_entity());
-        let board = cx.new(|cx| BoardView::new(library, page, id, home, window, cx));
-        self.board = Some(board.clone());
-        self.after_flight(cx, move |_, cx| {
-            board.update(cx, |board, cx| board.settle(cx));
-        });
-        cx.notify();
-    }
-
-    fn close_board(&mut self, cx: &mut Context<Self>) {
-        let Some(board) = self.board.clone() else {
-            return;
-        };
-        if cx.reduce_motion() {
-            self.board = None;
-        } else if board.read(cx).is_settled() {
-            board.update(cx, |board, cx| board.leave(cx));
-            self.after_flight(cx, move |this, _| {
-                this.board.take_if(|open| *open == board);
-            });
-        }
-        cx.notify();
-    }
-
-    /// カバーやボードが飛び終わってから行う。
+    /// カバーが飛び終わってから行う。
     fn after_flight(
         &self,
         cx: &mut Context<Self>,
@@ -234,10 +208,7 @@ impl GamesPage {
 
     /// 1つ前の画面へ戻る。
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(board) = &self.board {
-            if !board.update(cx, |board, cx| board.step_back(cx)) {
-                self.close_board(cx);
-            }
+        if self.stage.update(cx, Stage::step_back) {
             return;
         }
         let Some(detail) = self.detail.take() else {
@@ -254,7 +225,8 @@ impl GamesPage {
 
     /// 一覧まで戻る。
     pub fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.activity, self.board) = (None, None);
+        self.activity = None;
+        self.stage.update(cx, Stage::clear);
         self.go_back(window, cx);
     }
 
@@ -820,11 +792,10 @@ impl Render for GamesPage {
             .child(self.area.marker());
         if let Some(detail) = &self.detail {
             // ボードが広がりきったら、後ろの詳細は描かない。Tabキーでも選べなくなる。
-            let covered = self.board.as_ref();
-            let covered = covered.is_some_and(|board| board.read(cx).is_settled());
+            let stage = self.stage.read(cx);
             return base
-                .children((!covered).then(|| detail.clone()))
-                .children(self.board.clone());
+                .children((!stage.covers(cx)).then(|| detail.clone()))
+                .children(stage.board());
         }
         if let Some(activity) = &self.activity {
             return base.child(activity.clone());
@@ -858,14 +829,6 @@ fn status_title(status: Option<Status>) -> &'static str {
         None => "すべてのゲーム",
         Some(status) => status.label(),
     }
-}
-
-fn has_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension().is_some_and(|extension| {
-        extensions
-            .iter()
-            .any(|name| extension.eq_ignore_ascii_case(name))
-    })
 }
 
 fn play_label(game: &Game) -> &'static str {

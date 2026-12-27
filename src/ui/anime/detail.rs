@@ -8,6 +8,7 @@ use gpui::{
 use super::{AnimePage, delete_item, set_status, status_mark, watch};
 use crate::app::Library;
 use crate::domain::{Anime, Subject, Viewing, WatchStatus, format_date};
+use crate::ui::board::{BoardMini, Stage};
 use crate::ui::components::layers::open_menu;
 use crate::ui::components::motion::figure;
 use crate::ui::components::{
@@ -28,6 +29,7 @@ pub struct AnimeDetail {
     library: Entity<Library>,
     page: WeakEntity<AnimePage>,
     id: i64,
+    board: Entity<BoardMini>,
     memos: Entity<Memos>,
     viewings: Vec<Viewing>,
     shadows: CardShadows,
@@ -40,20 +42,21 @@ impl AnimeDetail {
     pub fn new(
         library: Entity<Library>,
         page: WeakEntity<AnimePage>,
+        stage: &Entity<Stage>,
         id: i64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnimeDetail {
         let shadows = CardShadows::default();
-        let memos = cx.new(|cx| {
-            let subject = Subject::Anime(id);
-            Memos::new(library.clone(), subject, shadows.clone(), window, cx)
-        });
+        let subject = Subject::Anime(id);
+        let memos = cx.new(|cx| Memos::new(library.clone(), subject, shadows.clone(), window, cx));
+        let board = cx.new(|cx| BoardMini::new(library.clone(), stage, subject, cx));
         let subscription = cx.observe(&library, |this, _, cx| this.reload(cx));
         let mut detail = AnimeDetail {
             library,
             page,
             id,
+            board,
             memos,
             viewings: Vec::new(),
             shadows,
@@ -298,9 +301,11 @@ impl Render for AnimeDetail {
         };
         let layout = DetailLayout::fit(window);
         let facts = v_flex()
+            .flex_1()
             .gap_4()
             .child(self.render_count(&anime, cx))
-            .child(self.render_state(&anime, cx));
+            .child(self.render_state(&anime, cx))
+            .child(layout.spare(self.board.clone()));
         let parts = Parts {
             summary: self
                 .render_summary(&anime, layout.cover, cx)
@@ -309,7 +314,7 @@ impl Render for AnimeDetail {
             memos: self.memos.clone().into_any_element(),
             history: self.render_viewings(cx).into_any_element(),
         };
-        let content = layout.arrange(parts, &self.shadows, window);
+        let content = layout.arrange(parts, &self.shadows, window, cx);
         let header = self.render_header(&anime, cx);
         page("anime-detail", &self.scroll, header, content, window, cx).into_any_element()
     }

@@ -1,10 +1,11 @@
-//! ゲームごとのコルクボード。写真、リンク、メモを貼り、ピンとピンを紐で結ぶ。
+//! ゲームやアニメに1枚ずつあるボード。写真、リンク、メモを貼り、ピンとピンを紐で結ぶ。
 
 mod camera;
-mod cork;
+mod ground;
 mod mini;
 mod sheet;
 mod shots;
+mod stage;
 #[cfg(test)]
 mod tests;
 mod viewer;
@@ -13,6 +14,7 @@ mod write;
 mod yarn;
 
 pub use mini::BoardMini;
+pub use stage::Stage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,27 +30,25 @@ use gpui::{
 };
 
 use self::camera::{Extent, View};
-use self::cork::{inside_frame, paint_cork};
+use self::ground::{frame_width, inside_frame, paint_frame, paint_ground};
 use self::mini::mini_view;
 use self::sheet::Sheets;
 use self::shots::open_shots;
-use self::wall::{Wall, paint_frame, paint_sheet};
+use self::wall::{Wall, paint_sheet};
 use self::write::{Writing, open_writing};
 use self::yarn::{Curve, Swings, paint_pin};
-use super::{FLIGHT, GamesPage, forms, has_extension};
 use crate::app::{Library, PictureSource};
-use crate::domain::{Pinned, Scrap, Spot, Yarn};
+use crate::domain::{Board, Pinned, Scrap, Spot, Subject, Yarn};
 use crate::ui::components::layers::{has_modal, open_menu, show_toast};
-use crate::ui::components::motion::ease_out;
+use crate::ui::components::motion::{FLIGHT, ease_out};
 use crate::ui::components::{
     Anchor, Button, ButtonKind, MenuItem, PAGE_TOP, Severity, TestId as _, Toast, h_flex,
     page_header, surface, tooltip, v_flex,
 };
 use crate::ui::icon::{Icon, icon};
-use crate::ui::theme::{TextRamp as _, theme};
-use crate::ui::{PAGE_MARGIN, page_left};
+use crate::ui::theme::{BoardLook, TextRamp as _, theme};
+use crate::ui::{PAGE_MARGIN, is_picture, page_left};
 
-const FRAME: f32 = 11.;
 /// これより短い動きは、つかんだのではなく、押しただけとみなす。
 const SLOP: f32 = 4.;
 /// 紐の近くだとみなす、画面での距離。
@@ -61,8 +61,8 @@ const ZOOM_STEP: f32 = 1.35;
 
 /// マウスでつかんでいるもの。
 enum Grab {
-    /// コルク。つかんだときに見ていた所を覚えておく。
-    Cork(Spot),
+    /// 地。つかんだときに見ていた所を覚えておく。
+    Ground(Spot),
     /// 紙。つかんだ所からピンまでの、ボードの上でのずれ。
     Piece { id: i64, x: f32, y: f32 },
     /// ピンから伸ばしている紐。
@@ -77,8 +77,8 @@ struct Passage {
 
 pub struct BoardView {
     library: Entity<Library>,
-    page: WeakEntity<GamesPage>,
-    game_id: i64,
+    stage: WeakEntity<Stage>,
+    subject: Subject,
     wall: Wall,
     sheets: Entity<Sheets>,
     swings: Swings,
@@ -111,8 +111,8 @@ pub struct BoardView {
 impl BoardView {
     pub fn new(
         library: Entity<Library>,
-        page: WeakEntity<GamesPage>,
-        game_id: i64,
+        stage: WeakEntity<Stage>,
+        subject: Subject,
         home: Anchor,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -128,9 +128,9 @@ impl BoardView {
         });
         let mut view = BoardView {
             library,
-            page,
-            game_id,
-            wall: Wall::default(),
+            stage,
+            subject,
+            wall: Wall::new(Board::default(), theme(cx).style.board),
             sheets,
             swings: Swings::default(),
             lifts: HashMap::new(),
@@ -152,13 +152,15 @@ impl BoardView {
             focus,
         };
         view.reload(cx);
-        view.swings.settle(view.wall.ends());
+        view.swings.settle(view.wall.ends(), view.wall.look());
         view
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let id = self.game_id;
-        let board = self.library.update(cx, |library, cx| library.board(id, cx));
+        let subject = self.subject;
+        let board = self
+            .library
+            .update(cx, |library, cx| library.board(subject, cx));
         if let Some(board) = board {
             // つかんで動かしている間に読み直しても、手から離れないようにする。
             let held = match self.grab {
@@ -166,7 +168,7 @@ impl BoardView {
                 _ => None,
             };
             let held = held.map(|piece| (piece.pinned.id, piece.pinned.spot));
-            self.wall = Wall::new(board);
+            self.wall = Wall::new(board, self.wall.look());
             if let Some((id, spot)) = held {
                 self.wall.carry(id, spot);
             }
@@ -308,12 +310,20 @@ impl BoardView {
                 moving = true;
             }
         }
-        moving | self.swings.advance(self.wall.ends(), elapsed, still)
+        moving
+            | self
+                .swings
+                .advance(self.wall.ends(), elapsed, still, self.wall.look())
     }
 
     // ---- マウス ----
 
-    fn press_cork(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn press_ground(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.press(event.position);
         if self.tying.take().is_some() {
             return cx.notify();
@@ -322,7 +332,7 @@ impl BoardView {
             let spot = self.spot_at(event.position);
             return self.write(Writing::Note(spot), window, cx);
         }
-        self.grab = Some(Grab::Cork(self.view().center));
+        self.grab = Some(Grab::Ground(self.view().center));
         cx.notify();
     }
 
@@ -388,7 +398,7 @@ impl BoardView {
             self.moved = true;
         }
         match self.grab {
-            Some(Grab::Cork(center)) if self.moved => {
+            Some(Grab::Ground(center)) if self.moved => {
                 let span = self.view().span;
                 let center = center.shifted(-from.x.as_f32() * span, -from.y.as_f32() * span);
                 let view = View { center, span };
@@ -404,17 +414,19 @@ impl BoardView {
             Some(_) => {}
             None => self.look_for_yarn(cx),
         }
-        if self.tying.is_some() {
+        // 地の点が、マウスを追いかける。
+        let follows = self.wall.look() == BoardLook::Paper && !cx.reduce_motion();
+        if self.tying.is_some() || follows {
             cx.notify();
         }
     }
 
     fn look_for_yarn(&mut self, cx: &mut Context<Self>) {
         let free = self.tying.is_none() && self.hovered_pin.is_none() && !has_modal(cx);
-        let inside = free && self.area.dilate(px(-FRAME)).contains(&self.pointer);
+        let inside = free && self.area.dilate(px(-8.)).contains(&self.pointer);
         let (view, spot) = (self.view(), self.spot_at(self.pointer));
         let near = |(yarn, from, to)| {
-            let curve = self.swings.curve(yarn, from, to);
+            let curve = self.swings.curve(yarn, from, to, self.wall.look());
             // 真ん中のボタンへ、離れずにたどり着けるようにする。
             let button = curve.point(0.5);
             let at_button = (button.x - spot.x).hypot(button.y - spot.y) * view.zoom() < 24.;
@@ -475,16 +487,14 @@ impl BoardView {
 
     fn write(&mut self, writing: Writing, window: &mut Window, cx: &mut Context<Self>) {
         self.grab = None;
-        let (library, game_id) = (self.library.clone(), self.game_id);
+        let (library, subject) = (self.library.clone(), self.subject);
         window.defer(cx, move |window, cx| {
-            open_writing(library, game_id, writing, window, cx);
+            open_writing(library, subject, writing, window, cx);
         });
     }
 
     fn pin_files(&mut self, near: Spot, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let pictures = paths
-            .iter()
-            .filter(|path| has_extension(path, forms::IMAGE_EXTENSIONS));
+        let pictures = paths.iter().filter(|path| is_picture(path));
         let sources: Vec<_> = pictures.cloned().map(PictureSource::File).collect();
         if sources.is_empty() {
             let toast = Toast::new(Severity::Info, "貼れるのは画像のファイルです");
@@ -494,9 +504,9 @@ impl BoardView {
     }
 
     fn pin_pictures(&self, near: Spot, sources: Vec<PictureSource>, cx: &mut Context<Self>) {
-        let game_id = self.game_id;
+        let subject = self.subject;
         self.library.update(cx, |library, cx| {
-            library.pin_pictures(game_id, near, sources, cx)
+            library.pin_pictures(subject, near, sources, cx)
         });
     }
 
@@ -515,10 +525,10 @@ impl BoardView {
             _ => None,
         });
         if let Some(text) = text {
-            let (game_id, text) = (self.game_id, text.clone());
+            let (subject, text) = (self.subject, text.clone());
             return self
                 .library
-                .update(cx, |library, cx| library.pin_text(game_id, near, &text, cx));
+                .update(cx, |library, cx| library.pin_text(subject, near, &text, cx));
         }
         let picture = entries.into_iter().find_map(|entry| match entry {
             ClipboardEntry::Image(image) => Some(PictureSource::Bytes(image.bytes)),
@@ -570,7 +580,7 @@ impl BoardView {
                 "スクリーンショット",
                 Icon::Images,
                 |this, near, window, cx| {
-                    open_shots(this.library.clone(), this.game_id, near, window, cx);
+                    open_shots(this.library.clone(), this.subject, near, window, cx);
                 },
             ),
             item(
@@ -615,8 +625,8 @@ impl BoardView {
     }
 
     fn unpin(&mut self, id: i64, cx: &mut Context<Self>) {
-        let (library, game_id) = (self.library.clone(), self.game_id);
-        let gone = library.update(cx, |library, cx| library.unpin(game_id, id, cx));
+        let (library, subject) = (self.library.clone(), self.subject);
+        let gone = library.update(cx, |library, cx| library.unpin(subject, id, cx));
         if let Some(gone) = gone {
             let undo = move |_: &mut Window, cx: &mut App| {
                 library.update(cx, |library, cx| library.restore_pinned(&gone, cx));
@@ -887,7 +897,8 @@ impl BoardView {
     fn render_untie(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let yarn = self.hovered_yarn?;
         let (_, from, to) = self.wall.ends().find(|(known, ..)| *known == yarn)?;
-        let middle = self.swings.curve(yarn, from, to).point(0.5);
+        let curve = self.swings.curve(yarn, from, to, self.wall.look());
+        let middle = curve.point(0.5);
         let at = self.view().to_screen(self.area, middle) - self.area.origin;
         Some(
             div()
@@ -960,8 +971,8 @@ impl BoardView {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let title = self.library.read(cx).game(self.game_id);
-        let title = title.map_or(String::new(), |game| game.title.clone());
+        let title = self.library.read(cx).title_of(self.subject);
+        let title = title.unwrap_or_default().to_owned();
         let anchor = Anchor::default();
         let theme = theme(cx);
         h_flex()
@@ -973,9 +984,9 @@ impl BoardView {
                     .icon(Icon::ArrowLeft)
                     .tooltip("戻る (Alt+←)")
                     .on_click({
-                        let page = self.page.clone();
+                        let stage = self.stage.clone();
                         move |_, _, cx| {
-                            page.update(cx, |page, cx| page.close_board(cx)).ok();
+                            stage.update(cx, Stage::close).ok();
                         }
                     }),
             )
@@ -1034,6 +1045,8 @@ fn board_area(window: &Window) -> Bounds<Pixels> {
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let full = board_area(window);
+        let look = theme(cx).style.board;
+        self.wall.dress(look);
         let moving = self.advance(full, cx.reduce_motion());
         let (area, view) = (self.area, self.view());
         // 広がるにつれて、下のページを隠す。
@@ -1063,11 +1076,29 @@ impl Render for BoardView {
             })
             .collect();
         let theme = theme(cx);
-        let (dark, radius) = (theme.dark, theme.radius.card);
+        let radius = theme.radius.card;
+        let edge = frame_width(radius) + 14.;
+        let pointer = (!cx.reduce_motion()).then_some(self.pointer);
         let (page, shadow) = (theme.page, theme.shadow(18.));
+        let curves = self.wall.ends().map(|(yarn, from, to)| {
+            let strong = self.hovered_yarn == Some(yarn);
+            (self.swings.curve(yarn, from, to, look), strong)
+        });
+        let paint_curves = move |curves: Vec<(Curve, bool)>, area, window: &mut Window| {
+            let place = |spot| view.to_screen(area, spot);
+            for (curve, strong) in curves {
+                curve.paint(place, view.zoom(), strong, look, window);
+            }
+        };
+        // 札をつなぐ線は、字の上を横切らないように、札の後ろを通す。
+        let (wires, yarns) = match look {
+            BoardLook::Paper => (Vec::new(), curves.collect()),
+            BoardLook::Panel => (curves.collect(), Vec::new()),
+        };
         let below = move |area: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
-            paint_cork(area, FRAME, view, dark, window, cx);
-            inside_frame(area, FRAME, window, |window| {
+            paint_ground(area, radius, view, pointer, window, cx);
+            inside_frame(area, radius, window, |window| {
+                paint_curves(wires, area, window);
                 for (image, sheet, spot, lift) in sheets {
                     let at = view.to_screen(area, spot);
                     paint_sheet(image, &sheet, at, view.zoom(), lift, window);
@@ -1075,18 +1106,14 @@ impl Render for BoardView {
             });
         };
 
-        let curves: Vec<(Curve, bool)> = self
-            .wall
-            .ends()
-            .map(|(yarn, from, to)| {
-                let strong = self.hovered_yarn == Some(yarn);
-                (self.swings.curve(yarn, from, to), strong)
-            })
-            .collect();
         let loose = self.tying.and_then(|id| {
             let from = self.wall.piece(id)?.pinned.spot;
-            Some(Curve::at_rest(from, self.spot_at(self.pointer)))
+            Some((
+                Curve::at_rest(from, self.spot_at(self.pointer), look),
+                false,
+            ))
         });
+        let loose: Vec<_> = loose.into_iter().collect();
         let pins: Vec<_> = visible
             .iter()
             .map(|(pinned, _)| {
@@ -1098,16 +1125,15 @@ impl Render for BoardView {
         let this = cx.entity();
         let above = move |area: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
             let place = |spot| view.to_screen(area, spot);
-            inside_frame(area, FRAME, window, |window| {
-                for (curve, strong) in curves.into_iter().chain(loose.map(|curve| (curve, false))) {
-                    curve.paint(place, view.zoom(), strong, window);
-                }
+            inside_frame(area, radius, window, |window| {
+                paint_curves(yarns, area, window);
+                paint_curves(loose, area, window);
                 for (pinned, tied, strong) in pins {
                     let at = place(pinned.spot);
-                    paint_pin(at, &pinned.scrap, view.zoom(), tied, strong, window);
+                    paint_pin(at, &pinned.scrap, view.zoom(), tied, strong, look, window);
                 }
             });
-            paint_frame(area, FRAME, radius, window, cx);
+            paint_frame(area, radius, window, cx);
             if moving {
                 window.request_animation_frame();
             }
@@ -1150,16 +1176,16 @@ impl Render for BoardView {
             .shadow(shadow)
             .child(
                 div()
-                    .id("board-cork")
+                    .id("board-ground")
                     .absolute()
                     .inset_0()
                     .overflow_hidden()
                     .cursor(match (&self.grab, self.tying) {
-                        (Some(Grab::Cork(_)), _) => CursorStyle::ClosedHand,
+                        (Some(Grab::Ground(_)), _) => CursorStyle::ClosedHand,
                         (_, Some(_)) => CursorStyle::Crosshair,
                         _ => CursorStyle::OpenHand,
                     })
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press_cork))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press_ground))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -1183,8 +1209,8 @@ impl Render for BoardView {
             .child(
                 div()
                     .absolute()
-                    .right(px(FRAME + 12.))
-                    .bottom(px(FRAME + 12.))
+                    .right(px(edge))
+                    .bottom(px(edge))
                     .opacity(shown)
                     .child(self.render_tools(cx)),
             );
